@@ -23,6 +23,11 @@ export interface PluginSet {
    * has no Locations and is not listed in the legend.
    */
   backdropFor?: string[]
+  /**
+   * Set on a Replacement Set: the Plugin Sets it is drawn and read together with. It is shown
+   * alone, in place of every other set, the locked ones included.
+   */
+  replaces?: string[]
   /** Tile folder, relative to `data/`. */
   tiles: string
   /** Deepest zoom level this set has tiles for. */

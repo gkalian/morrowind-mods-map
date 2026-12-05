@@ -30,6 +30,10 @@ _Avoid_: Vanilla, MTB (Bloodmoon is its own Plugin Set and can be switched off)
 A Plugin Set that only fills in Terrain where other sets have none, such as the old landmass of the whole continent. It has no Locations and no switch of its own: it is shown while any of the Plugin Sets it lies under is on, and always beneath every other set.
 _Avoid_: Background, base map, filler
 
+**Replacement Set**:
+A Plugin Set that remakes the game it is built on, such as Chaos Heart. It is drawn and read as one world together with the Plugin Sets it replaces, and is shown alone: switching it on switches every other set off, the Base Set included, and switching any other set on switches it off again.
+_Avoid_: Total conversion, overhaul set, exclusive set
+
 ### Locations
 
 **Location**:

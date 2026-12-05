@@ -93,3 +93,29 @@ fn tells_the_extent_of_a_group_of_cells() {
     assert_eq!(bounds_of(&[]), [0, 0, 0, 0]);
     assert_eq!(bounds_of(&[(3, -1), (-2, 4)]), [-2, -1, 3, 4]);
 }
+
+#[test]
+fn builds_a_replacement_set_as_one_world_with_the_sets_it_replaces() {
+    let root = game();
+    crate::fixtures::add_overhaul(&root);
+    let manifest = run(&root, false, &[], &[]);
+    assert_eq!(sets(&manifest)[1], ("morrowind".to_string(), json!([0, 0, 0, 1, 1, 0])), "Morrowind is left as it is");
+    let overhaul = &manifest["sets"][3];
+    assert_eq!((&overhaul["id"], &overhaul["replaces"], &overhaul["land"]), (&json!("overhaul"), &json!(["morrowind"]), &json!([0, 0, 0, 1, 1, 0, 3, 0])));
+    assert_eq!(manifest["sets"][1].get("replaces"), None);
+    for tile in ["overhaul/8/0/-1.webp", "overhaul/8/3/-1.webp"] {
+        assert!(root.join("out/tiles").join(tile).is_file(), "{tile}");
+    }
+
+    // Everything of the world, with English names where the game has them and Russian ones from the plugin.
+    let locations = read(&root.join("out/locations/overhaul.json"));
+    let settlements: Vec<(&str, &str)> =
+        locations["settlements"].as_array().unwrap().iter().map(|s| (s["name"].as_str().unwrap(), s["ru"].as_str().unwrap())).collect();
+    assert_eq!(settlements, vec![("Odarnian", "Одарниан"), ("Seyda Neen", "Сейда Нин")]);
+    assert_eq!(locations["entrances"][0]["name"], "Seyda Neen, Census Office");
+    let regions: Vec<(&str, &str)> =
+        locations["regions"].as_array().unwrap().iter().map(|r| (r["name"].as_str().unwrap(), r["ru"].as_str().unwrap())).collect();
+    assert_eq!(regions, vec![("Bitter Coast", "Район Горького берега"), ("Когорун", "Когорун")]);
+    assert_eq!((locations["renamed"].as_array().unwrap().len(), locations.get("cleared")), (0, None));
+    assert_eq!(read(&root.join("out/locations/morrowind.json"))["regions"][0].get("ru"), None);
+}

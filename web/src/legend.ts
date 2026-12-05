@@ -1,6 +1,7 @@
 import { t } from './i18n'
 import { kindPlural, type Kind, type Location } from './locations'
 import type { PluginSet } from './manifest'
+import { switchSet } from './sets'
 import { createTransportControls } from './transport'
 import type { TransportData, TransportMode } from './transport-data'
 
@@ -86,16 +87,20 @@ export function createLegend(
 
     const toggle = document.createElement('input')
     toggle.type = 'checkbox'
-    toggle.checked = shown.sets.has(set.id)
-    toggle.disabled = set.locked
-    toggle.title = t(set.locked ? 'alwaysShown' : 'showSet', { set: set.name })
-    toggle.setAttribute('aria-label', toggle.title)
+    // A locked set can be switched off only by a Replacement Set, and is switched back on here.
+    const syncToggle = () => {
+      toggle.checked = shown.sets.has(set.id)
+      toggle.disabled = set.locked && toggle.checked
+      toggle.title = t(toggle.disabled ? 'alwaysShown' : 'showSet', { set: set.name })
+      toggle.setAttribute('aria-label', toggle.title)
+    }
+    syncToggle()
     toggle.addEventListener('change', () => {
-      if (toggle.checked) shown.sets.add(set.id)
-      else shown.sets.delete(set.id)
+      switchSet(sets, shown.sets, set.id, toggle.checked)
+      syncs.forEach((sync) => sync())
       onChange()
     })
-    syncs.push(() => (toggle.checked = shown.sets.has(set.id)))
+    syncs.push(syncToggle)
 
     const details = document.createElement('details')
     const summary = document.createElement('summary')

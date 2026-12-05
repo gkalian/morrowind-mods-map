@@ -25,7 +25,7 @@ use serde::Serialize;
 use crate::assets::Assets;
 use crate::config::{find_file, LocalPaths, PluginSet, SetsFile};
 use crate::land::{Grid, World, TEX_SQUARES};
-use crate::locations::Collector;
+use crate::locations::{Collector, Locations};
 use crate::objects::Objects;
 use crate::russian::Russian;
 use crate::tiles::{Quarter, TileXY, CELL_ZOOM};
@@ -100,6 +100,9 @@ struct ManifestSet {
     /// The Plugin Sets this one lies under as their Backdrop Set.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     backdrop_for: Vec<String>,
+    /// The Plugin Sets this one is a Replacement Set for: it is shown instead of all others.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    replaces: Vec<String>,
     tiles: String,
     /// Deepest zoom level this set has tiles for.
     max_native_zoom: u8,
@@ -139,8 +142,9 @@ fn build(root: &PathBuf, out: &PathBuf, locations_only: bool, only: &[String], a
         println!("data files: {}", dir.display());
     }
 
+    // A Replacement Set draws with archives of its own, which must not change how the others look.
     let mut assets = Assets::new(dirs.clone());
-    for archive in sets.sets.iter().flat_map(|set| &set.archives) {
+    for archive in sets.sets.iter().filter(|set| !set.is_replacement()).flat_map(|set| &set.archives) {
         let path = find_file(&dirs, archive)?;
         println!("archive: {}", path.display());
         assets.add_archive(&path)?;
@@ -168,13 +172,13 @@ fn build(root: &PathBuf, out: &PathBuf, locations_only: bool, only: &[String], a
     // Cells of the sets that cannot be switched off.
     let mut always_shown: HashSet<Grid> = HashSet::new();
     for (index, set) in sets.sets.iter().enumerate() {
-        if set.is_backdrop() {
+        if set.is_backdrop() || set.is_replacement() {
             continue;
         }
         let started = Instant::now();
         step += 1;
         println!("\n[{step}/{}] {}", sets.sets.len(), set.name);
-        let defined = load_land(&mut world, set, &dirs, &assets)?;
+        let defined = load_land(&mut world, &set.plugins, &dirs, &assets)?;
         if set.locked {
             always_shown.extend(&defined);
         }
@@ -225,21 +229,72 @@ fn build(root: &PathBuf, out: &PathBuf, locations_only: bool, only: &[String], a
             locations.regions.iter().filter(|region| region.continues).count(),
             Russian::untranslated(&locations)
         );
-        let locations_dir = out.join("locations");
-        fs::create_dir_all(&locations_dir).with_context(|| format!("creating {}", locations_dir.display()))?;
-        let locations_path = locations_dir.join(format!("{}.json", set.id));
-        fs::write(&locations_path, serde_json::to_string(&locations)?)
-            .with_context(|| format!("writing {}", locations_path.display()))?;
-        println!("  wrote {}", locations_path.display());
+        write_locations(out, set, &locations)?;
 
         entries[index] = Some(manifest_set(set, sets.max_zoom(), &defined, Some(format!("locations/{}.json", set.id))));
     }
     missing_textures.append(&mut world.missing_textures);
     drop(world);
-    objects.missing_models.sort();
-    println!("\n{} models could not be read", objects.missing_models.len());
-    for name in objects.missing_models.iter().take(20) {
-        println!("  {name}");
+    report_missing_models(objects);
+
+    // A Replacement Set is drawn and read as one world with the sets it replaces, on its own.
+    for (index, set) in sets.sets.iter().enumerate() {
+        if !set.is_replacement() {
+            continue;
+        }
+        let started = Instant::now();
+        step += 1;
+        println!("\n[{step}/{}] {} (replaces {})", sets.sets.len(), set.name, set.replaces.join(", "));
+        let plugins = sets.plugins_of(set);
+        let mut assets = Assets::new(dirs.clone());
+        for archive in sets.archives_of(set) {
+            let path = find_file(&dirs, &archive)?;
+            println!("  archive: {}", path.display());
+            assets.add_archive(&path)?;
+        }
+        let mut world = World::new(sets.cell_pixels / TEX_SQUARES as u32);
+        let defined = load_land(&mut world, &plugins, &dirs, &assets)?;
+        let written = if wanted(set) {
+            let mut objects = Objects::default();
+            for plugin in &plugins {
+                objects.load_plugin(&find_file(&dirs, plugin)?, &dirs, &assets)?;
+            }
+            objects.show_only(&plugins);
+            println!("  {} models placed {} times", objects.models(), objects.placed());
+            let solid: HashSet<Grid> = defined.iter().copied().collect();
+            let cells: Vec<Grid> = defined.iter().copied().filter(in_area).collect();
+            let written = render_terrain(&world, Some(&objects), &cells, Some(&solid), &out.join("tiles").join(&set.id), &sets, sets.cell_pixels, started)?;
+            report_missing_models(objects);
+            written
+        } else {
+            println!("  Terrain tiles kept as they are");
+            0
+        };
+        let bounds = bounds_of(&defined);
+        println!("  {} cells, {written} tiles written, x {}..{}, y {}..{}, {:.1}s", defined.len(), bounds[0], bounds[2], bounds[1], bounds[3], started.elapsed().as_secs_f32());
+
+        let mut collector = Collector::default();
+        let own: Vec<String> = set.plugins.iter().map(|plugin| plugin.to_ascii_lowercase()).collect();
+        for plugin in &plugins {
+            collector.russian = set.is_russian() && own.contains(&plugin.to_ascii_lowercase());
+            collector.load_plugin(&find_file(&dirs, plugin)?)?;
+        }
+        let land: HashSet<Grid> = world.cells.keys().copied().collect();
+        let mut locations = collector.finish_set(&land);
+        let ignored: Vec<&(i32, i32)> =
+            sets.sets.iter().filter(|other| other.id == set.id || set.replaces.contains(&other.id)).flat_map(|other| &other.ignore_cell_names).collect();
+        locations.settlements.retain(|settlement| !settlement.cells.iter().all(|cell| ignored.contains(&cell)));
+        russian.translate(&mut locations);
+        println!(
+            "  {} settlements, {} interior entrances, {} regions, {} without a Russian name",
+            locations.settlements.len(),
+            locations.entrances.len(),
+            locations.regions.len(),
+            Russian::untranslated(&locations)
+        );
+        write_locations(out, set, &locations)?;
+        entries[index] = Some(manifest_set(set, sets.max_zoom(), &defined, Some(format!("locations/{}.json", set.id))));
+        missing_textures.append(&mut world.missing_textures);
     }
 
     // A Backdrop Set is rendered on its own, so that it changes nothing in the sets it lies under.
@@ -252,7 +307,7 @@ fn build(root: &PathBuf, out: &PathBuf, locations_only: bool, only: &[String], a
         println!("\n[{step}/{}] {} (backdrop for {})", sets.sets.len(), set.name, set.backdrop_for.join(", "));
         let pixels = sets.cell_pixels_of(set);
         let mut world = World::new(pixels / TEX_SQUARES as u32);
-        let defined = load_land(&mut world, set, &dirs, &assets)?;
+        let defined = load_land(&mut world, &set.plugins, &dirs, &assets)?;
 
         let written = if wanted(set) {
             render_terrain(&world, None, &defined, None, &out.join("tiles").join(&set.id), &sets, pixels, started)?
@@ -311,10 +366,27 @@ fn build(root: &PathBuf, out: &PathBuf, locations_only: bool, only: &[String], a
     Ok(())
 }
 
-/// Loads the landscape of a Plugin Set into the world and returns the Cells the set defines.
-fn load_land(world: &mut World, set: &PluginSet, dirs: &[PathBuf], assets: &Assets) -> Result<Vec<Grid>> {
+fn report_missing_models(mut objects: Objects) {
+    objects.missing_models.sort();
+    println!("\n{} models could not be read", objects.missing_models.len());
+    for name in objects.missing_models.iter().take(20) {
+        println!("  {name}");
+    }
+}
+
+fn write_locations(out: &Path, set: &PluginSet, locations: &Locations) -> Result<()> {
+    let locations_dir = out.join("locations");
+    fs::create_dir_all(&locations_dir).with_context(|| format!("creating {}", locations_dir.display()))?;
+    let locations_path = locations_dir.join(format!("{}.json", set.id));
+    fs::write(&locations_path, serde_json::to_string(locations)?).with_context(|| format!("writing {}", locations_path.display()))?;
+    println!("  wrote {}", locations_path.display());
+    Ok(())
+}
+
+/// Loads the landscape of plugins into the world and returns the Cells they define.
+fn load_land(world: &mut World, plugins: &[String], dirs: &[PathBuf], assets: &Assets) -> Result<Vec<Grid>> {
     let mut defined: Vec<Grid> = Vec::new();
-    for plugin in &set.plugins {
+    for plugin in plugins {
         let path = find_file(dirs, plugin)?;
         let cells = world.load_plugin(&path, assets)?;
         println!("  {}: {} cells with landscape, {} textures so far", path.display(), cells.len(), world.textures.len());
@@ -394,6 +466,7 @@ fn manifest_set(set: &PluginSet, max_native_zoom: u8, cells: &[Grid], locations:
         default_on: set.default_on,
         locked: set.locked,
         backdrop_for: set.backdrop_for.clone(),
+        replaces: set.replaces.clone(),
         tiles: format!("tiles/{}", set.id),
         max_native_zoom,
         locations,

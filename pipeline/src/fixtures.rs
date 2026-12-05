@@ -326,6 +326,39 @@ pub fn game() -> TempDir {
     root
 }
 
+/// Adds to a made-up game an overhaul in Russian that replaces Morrowind, as Chaos Heart does:
+/// it adds Odarnian in Cell 3,0 with a caravaner of its own and the new Region Когорун, renames
+/// the Bitter Coast and Darvame Hleran in Russian only, and sends Darvame to Odarnian.
+pub fn add_overhaul(root: &TempDir) {
+    use tes3::esp::{Npc, Region};
+    let dir = root.join("mods/overhaul");
+    let as_read = |text: &str| encoding_rs::WINDOWS_1252.decode(&encoding_rs::WINDOWS_1251.encode(text).0).0.into_owned();
+    let npc = |id: &str, name: &str, to: (f32, f32)| -> TES3Object {
+        let destination = TravelDestination { translation: [to.0, to.1, 0.0], ..TravelDestination::default() };
+        Npc { id: id.into(), name: as_read(name), class: "Caravaner".into(), travel_destinations: vec![destination], ..Npc::default() }.into()
+    };
+    save_plugin(&dir, "Overhaul.esm", &["Morrowind.esm"], vec![
+        land((3, 0), 150.0, None, None),
+        Region { id: "Bitter Coast Region".into(), name: as_read("Район Горького берега"), map_color: [10, 80, 60, 0], ..Region::default() }.into(),
+        Region { id: "KogoruhnRegion".into(), name: as_read("Когорун"), map_color: [90, 60, 40, 0], ..Region::default() }.into(),
+        npc("darvame", "Дарвам Хлеран Мудрый", (28672.0, 4096.0)),
+        npc("odarnian_guar", "Погонщик", (4096.0, 4096.0)),
+        exterior((3, 0), "Odarnian", Some("KogoruhnRegion"), vec![placed(0, 1, "odarnian_guar", 28672.0, 4096.0)]),
+    ]);
+    fs::write(dir.join("Overhaul.cel"), encoding_rs::WINDOWS_1251.encode("Odarnian\tОдарниан\n").0).unwrap();
+
+    let sets = fs::read_to_string(root.join("plugin-sets.toml")).unwrap();
+    root.write(
+        "plugin-sets.toml",
+        &format!("{sets}\n[[set]]\nid = \"overhaul\"\nname = \"Overhaul\"\nplugins = [\"Overhaul.esm\"]\nreplaces = [\"morrowind\"]\nlanguage = \"ru\"\n"),
+    );
+    // The game's Russian release comes first and wins where both name the same thing.
+    let quoted = |path: &Path| format!("'{}'", path.display());
+    let ru = quoted(&root.join("ru"));
+    let paths = fs::read_to_string(root.join("paths.local.toml")).unwrap().replacen(&format!("[{ru}]"), &format!("[{ru}, {}]", quoted(&dir)), 1);
+    root.write("paths.local.toml", &format!("{paths}overhaul = {}\n", quoted(&dir)));
+}
+
 const PLUGIN_SETS: &str = r#"
 cell_pixels = 256
 min_zoom = 6

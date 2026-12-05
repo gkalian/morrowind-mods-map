@@ -42,6 +42,25 @@ fn reads_names_from_cel_files_and_russian_plugins() {
 }
 
 #[test]
+fn names_a_town_after_its_interiors_when_they_agree() {
+    let dir = TempDir::new();
+    let cel = "Odarnian, Guild of Mages	Одарниан, Гильдия Магов
+Odarnian, Residence	Одарниан, Резиденция
+               Shadar, Mine	Шадар, Шахта
+Shadar, Underground	Шадарр, Подземелье
+";
+    fs::write(dir.join("mod.cel"), WINDOWS_1251.encode(cel).0).unwrap();
+    let russian = Russian::load(&[dir.path().to_path_buf()], &sets(&[])).unwrap();
+    let mut locations = Locations {
+        settlements: ["Odarnian", "Shadar"].map(|name| Settlement { name: name.into(), ru: None, x: 0.0, y: 0.0, cells: vec![] }).into(),
+        ..Locations::default()
+    };
+    russian.translate(&mut locations);
+    assert_eq!(locations.settlements[0].ru.as_deref(), Some("Одарниан"));
+    assert_eq!(locations.settlements[1].ru, None, "the interiors disagree");
+}
+
+#[test]
 fn translates_the_locations_of_a_set_and_counts_what_is_left() {
     let dir = release();
     let russian = Russian::load(&[dir.path().to_path_buf()], &sets(&["Morrowind.esm"])).unwrap();

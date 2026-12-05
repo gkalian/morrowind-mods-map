@@ -12,6 +12,7 @@ import { kindName, loadLocations, localize, type Kind, type Location } from './l
 import { loadManifest, type Manifest, type PluginSet } from './manifest'
 import { cellGrid, regionTint } from './overlays'
 import { createSearch } from './search'
+import { hiddenTwin, initialSets, switchSet } from './sets'
 import { updateUrl } from './url'
 import { createRoutePlanner, type RoutePlanner } from './route-planner'
 import { createTransportLayer, TRANSPORT_MODES } from './transport'
@@ -115,12 +116,7 @@ function viewFromUrl(manifest: Manifest): { center: L.LatLngExpression; zoom: nu
 /** Reads which Plugin Sets are on from the URL; without it, each set's own default applies. */
 function setsFromUrl(manifest: Manifest): Set<string> {
   const listed = new URLSearchParams(location.search).get('sets')
-  const wanted = listed === null ? null : new Set(listed.split(',').filter(Boolean))
-  return new Set(
-    manifest.sets
-      .filter((set) => !set.backdropFor && (set.locked || (wanted ? wanted.has(set.id) : set.defaultOn)))
-      .map((set) => set.id),
-  )
+  return initialSets(manifest.sets, listed === null ? null : new Set(listed.split(',').filter(Boolean)))
 }
 
 
@@ -321,7 +317,7 @@ async function start(): Promise<void> {
   if (view) {
     map.setView(view.center, view.zoom)
   } else {
-    frame([manifest.sets.find((set) => set.locked) ?? manifest.sets[0]])
+    frame([manifest.sets.find((set) => set.locked && shown.sets.has(set.id)) ?? manifest.sets.find((set) => shown.sets.has(set.id)) ?? manifest.sets[0]])
   }
   // The middle mouse button brings everything that is switched on back into view.
   map.getContainer().addEventListener('mousedown', (event) => {
@@ -345,7 +341,7 @@ async function start(): Promise<void> {
   function select(place: Location, move: boolean): void {
     // A Location found in a Plugin Set that is off switches that set on.
     if (!shown.sets.has(place.set.id)) {
-      shown.sets.add(place.set.id)
+      switchSet(manifest.sets, shown.sets, place.set.id, true)
       legend.sync()
       onLegendChange()
     }
@@ -436,7 +432,7 @@ async function start(): Promise<void> {
     setFolded(panelFolded())
   }
   labelButtons()
-  top.append(createSearch(locations, (place) => select(place, true)), language, menu)
+  top.append(createSearch(locations, (place) => select(place, true), hiddenTwin(manifest.sets, shown.sets, locations)), language, menu)
   panel.append(top, legend.element)
   document.body.append(panel, fold, createFooter(manifest))
 

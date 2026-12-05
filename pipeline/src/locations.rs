@@ -6,6 +6,7 @@ use serde::Serialize;
 use tes3::esp::{Cell, ObjectFlags, Plugin, Reference, Region};
 
 use crate::land::Grid;
+use crate::russian::cyrillic;
 
 /// Side of a Cell in game units.
 pub const CELL_SIZE: f32 = 8192.0;
@@ -105,6 +106,11 @@ pub struct Collector {
     set_cleared: Vec<Grid>,
     // Names of the Regions that the Plugin Sets finished so far have.
     region_names: HashSet<String>,
+    /// Set while loading the plugins of a set in Russian: a Region renamed in Cyrillic keeps the
+    /// English name it had, or takes the Russian one when it had none, which is its Russian name too.
+    pub russian: bool,
+    // Russian names of the Regions, by id, from plugins in Russian.
+    regions_ru: HashMap<String, String>,
 }
 
 impl Collector {
@@ -115,8 +121,13 @@ impl Collector {
         let masters = masters_of(&plugin);
 
         for region in plugin.objects_of_type::<Region>() {
-            self.regions
-                .insert(region.id.to_ascii_lowercase(), (region.name.clone(), region.map_color));
+            let id = region.id.to_ascii_lowercase();
+            let mut name = region.name.clone();
+            if let Some(ru) = self.russian.then(|| cyrillic(&region.name)).flatten() {
+                name = self.regions.get(&id).map_or_else(|| ru.clone(), |(known, _)| known.clone());
+                self.regions_ru.insert(id.clone(), ru);
+            }
+            self.regions.insert(id, (name, region.map_color));
         }
 
         for cell in plugin.objects_of_type::<Cell>() {
@@ -232,10 +243,10 @@ impl Collector {
             let (x, y) = middle(&largest);
             cells.sort_unstable();
             out.regions.push(RegionArea {
+                ru: self.regions_ru.get(&id).cloned(),
                 id,
                 continues: self.region_names.contains(&name),
                 name: name.clone(),
-                ru: None,
                 color: format!("#{:02x}{:02x}{:02x}", color[0], color[1], color[2]),
                 x,
                 y,

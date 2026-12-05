@@ -94,3 +94,27 @@ fn says_when_two_files_differ_only_in_case() {
         assert!(error.to_string().contains("More than one file"));
     }
 }
+
+#[test]
+fn writes_a_replacement_set_as_a_world_of_its_own() {
+    let root = game();
+    crate::fixtures::add_overhaul(&root);
+    let out = root.join("out/transport");
+    build(root.path(), &out, &[], &russian(&root)).unwrap();
+    assert_eq!(read(&out.join("index.json"))["sets"], json!(["morrowind", "tr", "overhaul"]));
+
+    // The game's carriers and then the overhaul's, which the viewer applies in that order.
+    let overhaul = read(&out.join("overhaul.json"));
+    assert_eq!(ids(&overhaul, "actors"), vec!["darvame", "folsi", "guide", "asciene", "darvame", "odarnian_guar"]);
+    let names: Vec<(&str, &str)> =
+        overhaul["actors"].as_array().unwrap().iter().map(|a| (a["name"].as_str().unwrap(), a["ru"].as_str().unwrap_or(""))).collect();
+    assert_eq!(names[0], ("Darvame Hleran", "Дарвам Хлеран"));
+    assert_eq!(names[4], ("Darvame Hleran", "Дарвам Хлеран Мудрый"), "the English name of the game, the Russian one of the overhaul");
+    assert_eq!(names[5], ("Погонщик", "Погонщик"), "no English name to keep");
+    assert!(overhaul["references"].as_array().unwrap().iter().any(|r| r["key"] == "overhaul.esm:1"));
+
+    // The other sets know nothing of the overhaul.
+    let morrowind = read(&out.join("morrowind.json"));
+    assert_eq!(ids(&morrowind, "actors"), vec!["darvame", "folsi", "guide", "asciene"]);
+    assert_eq!(morrowind["actors"][0]["ru"], "Дарвам Хлеран");
+}

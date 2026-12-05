@@ -117,11 +117,26 @@ pub struct PluginSet {
     /// Exterior Cells that this set names by mistake, as `[x, y]`: they give no Settlement.
     #[serde(default)]
     pub ignore_cell_names: Vec<(i32, i32)>,
+    /// Ids of the Plugin Sets this one is a Replacement Set for: it is built on their plugins,
+    /// is drawn and read as one world with them, and is shown instead of every other set.
+    #[serde(default)]
+    pub replaces: Vec<String>,
+    /// Language of the texts in the set's own plugins: `en`, the default, or `ru`.
+    pub language: Option<String>,
 }
 
 impl PluginSet {
     pub fn is_backdrop(&self) -> bool {
         !self.backdrop_for.is_empty()
+    }
+
+    pub fn is_replacement(&self) -> bool {
+        !self.replaces.is_empty()
+    }
+
+    /// Whether the names in the set's own plugins are in Russian.
+    pub fn is_russian(&self) -> bool {
+        self.language.as_deref() == Some("ru")
     }
 }
 
@@ -139,7 +154,11 @@ pub struct LocalPaths {
 impl SetsFile {
     pub fn load(path: &Path) -> Result<Self> {
         let text = fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
-        let file: Self = toml::from_str(&text).with_context(|| format!("parsing {}", path.display()))?;
+        Self::parse(&text).with_context(|| format!("parsing {}", path.display()))
+    }
+
+    fn parse(text: &str) -> Result<Self> {
+        let file: Self = toml::from_str(text)?;
         file.transport.validate()?;
         if !matches!(file.cell_pixels, 256 | 512 | 1024 | 2048) {
             bail!("cell_pixels must be 256, 512, 1024 or 2048, got {}", file.cell_pixels);
@@ -151,12 +170,42 @@ impl SetsFile {
                 }
             }
             for id in &set.backdrop_for {
-                if !file.sets.iter().any(|other| &other.id == id && !other.is_backdrop()) {
+                if !file.sets.iter().any(|other| &other.id == id && !other.is_backdrop() && !other.is_replacement()) {
                     bail!("{} is a backdrop for {id}, which is not a Plugin Set of its own", set.id);
+                }
+            }
+            if !matches!(set.language.as_deref(), None | Some("en" | "ru")) {
+                bail!("language of {} must be en or ru", set.id);
+            }
+            if set.is_replacement() && (set.is_backdrop() || set.locked) {
+                bail!("{} replaces other sets, so it can be neither a backdrop nor locked", set.id);
+            }
+            for id in &set.replaces {
+                if !file.sets.iter().any(|other| &other.id == id && other.id != set.id && !other.is_backdrop() && !other.is_replacement()) {
+                    bail!("{} replaces {id}, which is not an ordinary Plugin Set", set.id);
                 }
             }
         }
         Ok(file)
+    }
+
+    /// The plugins a set is drawn and read from, in load order: for a Replacement Set, those of
+    /// the sets it replaces first, then its own.
+    pub fn plugins_of(&self, set: &PluginSet) -> Vec<String> {
+        let replaced = self.sets.iter().filter(|other| set.replaces.contains(&other.id));
+        replaced.flat_map(|other| other.plugins.iter().cloned()).chain(set.plugins.iter().cloned()).collect()
+    }
+
+    /// The archives a Replacement Set is drawn with: those of the sets it replaces, then its own.
+    pub fn archives_of(&self, set: &PluginSet) -> Vec<String> {
+        let replaced = self.sets.iter().filter(|other| set.replaces.contains(&other.id));
+        let mut archives: Vec<String> = Vec::new();
+        for archive in replaced.flat_map(|other| &other.archives).chain(&set.archives) {
+            if !archives.iter().any(|known| known.eq_ignore_ascii_case(archive)) {
+                archives.push(archive.clone());
+            }
+        }
+        archives
     }
 
     /// Zoom level at which one tile pixel is one rendered pixel.
@@ -253,4 +302,53 @@ position = [23.5, -27.5]");
         assert_eq!(sets.sets.iter().filter(|set| set.locked).count(), 1, "one Base Set");
         assert!(!sets.transport.classes.is_empty());
     }
+
+    const TWO_SETS: &str = r#"
+cell_pixels = 256
+min_zoom = 2
+water = [0, 0, 0]
+
+[[set]]
+id = "base"
+name = "Base"
+plugins = ["Base.esm", "Expansion.esm"]
+archives = ["Base.bsa"]
+locked = true
+
+[[set]]
+id = "more"
+name = "More"
+plugins = ["More.esm"]
+archives = ["base.bsa", "More.bsa"]
+
+[[set]]
+id = "overhaul"
+name = "Overhaul"
+plugins = ["Overhaul.esm"]
+"#;
+
+    fn with_overhaul(lines: &str) -> Result<SetsFile> {
+        SetsFile::parse(&format!("{TWO_SETS}{lines}\n"))
+    }
+
+    #[test]
+    fn a_replacement_set_is_built_on_the_plugins_and_archives_of_the_sets_it_replaces() {
+        let file = with_overhaul("archives = [\"Overhaul.bsa\"]\nreplaces = [\"base\", \"more\"]\nlanguage = \"ru\"").unwrap();
+        let overhaul = &file.sets[2];
+        assert!(overhaul.is_replacement() && overhaul.is_russian() && !file.sets[0].is_russian());
+        assert_eq!(file.plugins_of(overhaul), ["Base.esm", "Expansion.esm", "More.esm", "Overhaul.esm"]);
+        assert_eq!(file.archives_of(overhaul), ["Base.bsa", "More.bsa", "Overhaul.bsa"]);
+        assert_eq!(file.plugins_of(&file.sets[1]), ["More.esm"]);
+    }
+
+    #[test]
+    fn rejects_replacing_what_is_not_an_ordinary_set_and_unknown_languages() {
+        assert!(with_overhaul("replaces = [\"base\"]").is_ok());
+        assert!(with_overhaul("replaces = [\"missing\"]").is_err());
+        assert!(with_overhaul("replaces = [\"overhaul\"]").is_err());
+        assert!(with_overhaul("replaces = [\"base\"]\nlocked = true").is_err());
+        assert!(with_overhaul("replaces = [\"base\"]\nbackdrop_for = [\"more\"]").is_err());
+        assert!(with_overhaul("language = \"de\"").is_err());
+    }
 }
+

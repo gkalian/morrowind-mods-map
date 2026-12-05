@@ -25,7 +25,7 @@ export function findLocations(locations: Location[], text: string): Location[] {
 }
 
 /** The search box: searches every Location of every Plugin Set, shown or not. */
-export function createSearch(locations: Location[], onPick: (location: Location) => void): HTMLElement {
+export function createSearch(locations: Location[], onPick: (location: Location) => void, skip?: (location: Location) => boolean): HTMLElement {
   const box = document.createElement('div')
   box.className = 'search'
 
@@ -59,7 +59,7 @@ export function createSearch(locations: Location[], onPick: (location: Location)
   }
 
   function show(): void {
-    results = findLocations(locations, input.value)
+    results = findLocations(skip ? locations.filter((location) => !skip(location)) : locations, input.value)
     list.replaceChildren(
       ...results.map((location) => {
         const item = document.createElement('li')

@@ -19,6 +19,9 @@ use crate::locations::Locations;
 pub struct Russian {
     /// By the English name in lower case.
     cells: HashMap<String, String>,
+    /// The Russian name of what comes before the comma in the names of interiors, such as
+    /// "Odarnian" of "Odarnian, Guild of Mages"; `None` where the names do not agree on it.
+    towns: HashMap<String, Option<String>>,
     /// By Region id in lower case.
     regions: HashMap<String, String>,
     /// Names of characters and creatures, by id in lower case.
@@ -29,7 +32,7 @@ pub struct Russian {
 
 /// The plugin reader takes every text for Windows-1252; turned back into bytes, it is Windows-1251.
 /// `None` when the text has no Cyrillic in it, as where a mod's Russian plugin keeps an English name.
-fn cyrillic(text: &str) -> Option<String> {
+pub fn cyrillic(text: &str) -> Option<String> {
     let (bytes, _, _) = WINDOWS_1252.encode(text);
     let (name, _, _) = WINDOWS_1251.decode(&bytes);
     name.chars().any(|c| ('\u{0400}'..='\u{04ff}').contains(&c)).then(|| name.into_owned())
@@ -48,7 +51,8 @@ impl Russian {
                 let count = russian.read_cel(path)?;
                 println!("russian names: {}, {count} names", path.display());
             }
-            for plugin in sets.sets.iter().flat_map(|set| &set.plugins) {
+            // A set in Russian names things in its own plugins, for itself alone.
+            for plugin in sets.sets.iter().filter(|set| !set.is_russian()).flat_map(|set| &set.plugins) {
                 let Some(path) = files.iter().find(|path| file_name_is(path, plugin)) else { continue };
                 let count = russian.read_plugin(path)?;
                 println!("russian names: {}, {count} regions, characters and items", path.display());
@@ -66,6 +70,12 @@ impl Russian {
             let russian = russian.trim();
             if !russian.is_empty() {
                 self.cells.entry(english.trim().to_lowercase()).or_insert_with(|| russian.to_string());
+                if let (Some((town, _)), Some((russian_town, _))) = (english.split_once(", "), russian.split_once(", ")) {
+                    let found = self.towns.entry(town.trim().to_lowercase()).or_insert_with(|| Some(russian_town.trim().to_string()));
+                    if found.as_deref() != Some(russian_town.trim()) {
+                        *found = None;
+                    }
+                }
                 count += 1;
             }
         }
@@ -119,18 +129,19 @@ impl Russian {
     /// Adds the Russian names it has to the Locations of a Plugin Set.
     pub fn translate(&self, locations: &mut Locations) {
         for settlement in &mut locations.settlements {
-            settlement.ru = self.cell(&settlement.name);
+            // A mod may list only the interiors of a new town, each named after it.
+            settlement.ru = self.cell(&settlement.name).or_else(|| self.towns.get(&settlement.name.to_lowercase()).cloned().flatten());
         }
         for entrance in &mut locations.entrances {
             entrance.ru = self.cell(&entrance.name);
         }
         for region in &mut locations.regions {
-            // The English name has lost its " Region"; the Russian one keeps its «Район»,
-            // as what is left of it would be in the wrong case.
-            region.ru = self
-                .regions
-                .get(&region.id)
-                .cloned()
+            // A name from a plugin in Russian stays. The English name has lost its " Region";
+            // the Russian one keeps its «Район», as what is left of it would be in the wrong case.
+            region.ru = region
+                .ru
+                .take()
+                .or_else(|| self.regions.get(&region.id).cloned())
                 .or_else(|| self.cell(&format!("{} Region", region.name)))
                 .or_else(|| self.cell(&region.name));
         }

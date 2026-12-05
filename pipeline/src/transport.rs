@@ -19,7 +19,7 @@ use tes3::esp::{
 
 use crate::config::{find_file, LocalPaths, SetsFile, TransportConfig};
 use crate::locations::{masters_of, plugin_file, reference_key};
-use crate::russian::Russian;
+use crate::russian::{cyrillic, Russian};
 
 /// Version of the files written here; the viewer refuses others.
 const SCHEMA_VERSION: u8 = 2;
@@ -390,7 +390,18 @@ struct Group {
     start_scripts: HashSet<String>,
     /// Names of the interior Cells, in lower case.
     interiors: HashSet<String>,
-    items: HashMap<String, String>,
+    /// Names of miscellaneous items by id, with the Russian name a plugin in Russian gives.
+    items: HashMap<String, (String, Option<String>)>,
+}
+
+impl Group {
+    fn add_actor(&mut self, mut actor: Actor, russian: bool) {
+        if russian {
+            let earlier = self.actors.iter().rev().find(|known| known.id == actor.id).map(|known| known.name.as_str());
+            (actor.name, actor.ru) = russian_name(&actor.name, earlier);
+        }
+        self.actors.push(actor);
+    }
 }
 
 #[derive(Serialize)]
@@ -489,7 +500,17 @@ fn dialogue_travel(topic: &Dialogue, info: &DialogueInfo, config: &TransportConf
     Some(DialogueTravel { actor: info.speaker_id.to_lowercase(), topic: topic.id.clone(), mode: mode.to_string(), moves, started, items })
 }
 
-fn read_plugin(path: &Path, config: &TransportConfig, group: &mut Group) -> Result<()> {
+/// The English and Russian name of a record of a plugin in Russian: the English name is the one
+/// that an earlier plugin gave, and the Russian one where there is none.
+fn russian_name(name: &str, earlier: Option<&str>) -> (String, Option<String>) {
+    match cyrillic(name) {
+        Some(ru) => (earlier.map_or_else(|| ru.clone(), str::to_string), Some(ru)),
+        None => (name.to_string(), None),
+    }
+}
+
+/// Reads what a plugin says about transport into the group. With `russian` set, its names are in Russian.
+fn read_plugin(path: &Path, config: &TransportConfig, group: &mut Group, russian: bool) -> Result<()> {
     let plugin = Plugin::from_path_filtered(path, |tag| {
         matches!(&tag, b"TES3" | b"CELL" | b"NPC_" | b"CREA" | b"ACTI" | b"SCPT" | b"DIAL" | b"INFO" | b"GLOB" | b"MISC" | b"SSCR")
     })
@@ -504,10 +525,12 @@ fn read_plugin(path: &Path, config: &TransportConfig, group: &mut Group) -> Resu
                 }
             }
             TES3Object::Npc(Npc { flags, id, name, class, script, travel_destinations, .. }) if active(*flags) => {
-                group.actors.push(actor(id, name, class, script, *flags, travel_destinations, config));
+                let found = actor(id, name, class, script, *flags, travel_destinations, config);
+                group.add_actor(found, russian);
             }
             TES3Object::Creature(Creature { flags, id, name, script, travel_destinations, .. }) if active(*flags) => {
-                group.actors.push(actor(id, name, "", script, *flags, travel_destinations, config));
+                let found = actor(id, name, "", script, *flags, travel_destinations, config);
+                group.add_actor(found, russian);
             }
             TES3Object::Activator(Activator { flags, id, script, .. }) if active(*flags) => {
                 group.activators.push(ActivatorRecord { id: id.to_lowercase(), script: script.to_lowercase(), deleted: flags.contains(ObjectFlags::DELETED) });
@@ -520,7 +543,9 @@ fn read_plugin(path: &Path, config: &TransportConfig, group: &mut Group) -> Resu
                 group.start_scripts.insert(script.to_ascii_lowercase());
             }
             TES3Object::MiscItem(MiscItem { flags, id, name, .. }) if active(*flags) => {
-                group.items.insert(id.to_ascii_lowercase(), name.clone());
+                let id = id.to_ascii_lowercase();
+                let names = if russian { russian_name(name, group.items.get(&id).map(|(name, _)| name.as_str())) } else { (name.clone(), None) };
+                group.items.insert(id, names);
             }
             _ => {}
         }
@@ -616,17 +641,36 @@ fn script_record(facts: &ScriptFacts, globals: &HashMap<String, String>) -> Scri
     record
 }
 
+/// Reads the plugins into one group; `russian` tells which of them have their names in Russian.
+fn read_group(files: &[(PathBuf, bool)], config: &TransportConfig) -> Result<Group> {
+    let mut group = Group::default();
+    for (path, russian) in files {
+        println!("Reading {}", path.display());
+        read_plugin(path, config, &mut group, *russian)?;
+    }
+    Ok(group)
+}
+
 pub fn build(root: &Path, out: &Path, only: &[String], russian: &Russian) -> Result<()> {
     let sets = SetsFile::load(&root.join("plugin-sets.toml"))?;
     let config = &sets.transport;
     let paths = LocalPaths::load(&root.join("paths.local.toml"))?;
     let dirs = paths.data_dirs();
-    let mut groups: Vec<(String, Group)> = Vec::new();
+    // The ordinary sets are one world, applied in load order by the viewer; each Replacement
+    // Set is a world of its own, read as one group with the sets it replaces.
+    let mut ordinary: Vec<(String, Group)> = Vec::new();
+    let mut replacements: Vec<(String, Group)> = Vec::new();
     for set in &sets.sets {
         if set.is_backdrop() || (!only.is_empty() && !set.locked && !only.contains(&set.id)) {
             continue;
         }
-        let files: Vec<PathBuf> = match set.plugins.iter().map(|name| find_file(&dirs, name)).collect::<Result<_>>() {
+        let own: Vec<String> = set.plugins.iter().map(|plugin| plugin.to_ascii_lowercase()).collect();
+        let files: Vec<(PathBuf, bool)> = match sets
+            .plugins_of(set)
+            .iter()
+            .map(|name| find_file(&dirs, name).map(|path| (path, set.is_russian() && own.contains(&name.to_ascii_lowercase()))))
+            .collect::<Result<_>>()
+        {
             Ok(files) => files,
             Err(error) if !set.locked => {
                 eprintln!("Skipping {}: {error}", set.id);
@@ -634,14 +678,63 @@ pub fn build(root: &Path, out: &Path, only: &[String], russian: &Russian) -> Res
             }
             Err(error) => return Err(error),
         };
-        let mut group = Group::default();
-        for path in files {
-            println!("Reading {}", path.display());
-            read_plugin(&path, config, &mut group)?;
-        }
-        groups.push((set.id.clone(), group));
+        let group = read_group(&files, config)?;
+        if set.is_replacement() { replacements.push((set.id.clone(), group)) } else { ordinary.push((set.id.clone(), group)) }
     }
 
+    let (mut files, mut items) = derive(ordinary, russian);
+    for group in replacements {
+        let (more_files, more_items) = derive(vec![group], russian);
+        files.extend(more_files);
+        for (id, item) in more_items {
+            items.entry(id).or_insert(item);
+        }
+    }
+    let anchors = config
+        .anchors
+        .iter()
+        .map(|anchor| AnchorRecord {
+            cells: anchor.cells.to_lowercase(),
+            x: anchor.position[0],
+            y: anchor.position[1],
+            name: anchor.cells.clone(),
+            ru: russian.place(&anchor.cells),
+        })
+        .collect();
+
+    fs::create_dir_all(out).with_context(|| format!("creating {}", out.display()))?;
+    let mut index = TransportIndex { schema_version: SCHEMA_VERSION, sets: Vec::new(), anchors, items };
+    for (id, file) in files {
+        println!(
+            "{id}: {} carriers, {} references, {} scripts, {} dialogue routes, {} intervention markers",
+            file.actors.len(),
+            file.references.len(),
+            file.scripts.len(),
+            file.dialogue.len(),
+            file.intervention_references.len()
+        );
+        fs::write(out.join(format!("{id}.json")), serde_json::to_vec(&file)?)?;
+        index.sets.push(id);
+    }
+    fs::write(out.join("index.json"), serde_json::to_vec(&index)?)?;
+    // Run on its own, the transport data joins the manifest that is already there.
+    if out.file_name().is_some_and(|name| name == "transport") {
+        if let Some(parent) = out.parent() {
+            let manifest_path = parent.join("manifest.json");
+            if manifest_path.is_file() {
+                let mut manifest: serde_json::Value = serde_json::from_slice(&fs::read(&manifest_path)?)?;
+                if let Some(object) = manifest.as_object_mut() {
+                    object.insert("transport".to_string(), "transport/index.json".into());
+                    fs::write(manifest_path, serde_json::to_vec(&manifest)?)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Derives the files of the Plugin Sets of one world, and the names of the items they ask for.
+fn derive(mut groups: Vec<(String, Group)>, russian: &Russian) -> (Vec<(String, SetFile)>, BTreeMap<String, ItemRecord>) {
     // `PositionCell` names an exterior Cell too, by the name of its place; such a move is to the exterior.
     let interior_names: HashSet<String> = groups.iter().flat_map(|(_, group)| group.interiors.iter().cloned()).collect();
     let outside = |destination: &mut Destination| {
@@ -762,20 +855,9 @@ pub fn build(root: &Path, out: &Path, only: &[String], russian: &Russian) -> Res
     let items: BTreeMap<String, ItemRecord> = item_ids
         .into_iter()
         .map(|id| {
-            let name = groups.iter().rev().find_map(|(_, group)| group.items.get(&id).cloned()).unwrap_or_else(|| id.clone());
-            let ru = russian.item(&id);
+            let (name, ru) = groups.iter().rev().find_map(|(_, group)| group.items.get(&id).cloned()).unwrap_or_else(|| (id.clone(), None));
+            let ru = ru.or_else(|| russian.item(&id));
             (id, ItemRecord { name, ru })
-        })
-        .collect();
-    let anchors = config
-        .anchors
-        .iter()
-        .map(|anchor| AnchorRecord {
-            cells: anchor.cells.to_lowercase(),
-            x: anchor.position[0],
-            y: anchor.position[1],
-            name: anchor.cells.clone(),
-            ru: russian.place(&anchor.cells),
         })
         .collect();
     let dialogue: Vec<Vec<DialogueRoute>> = groups
@@ -794,12 +876,12 @@ pub fn build(root: &Path, out: &Path, only: &[String], russian: &Russian) -> Res
         })
         .collect();
 
-    fs::create_dir_all(out).with_context(|| format!("creating {}", out.display()))?;
-    let mut index = TransportIndex { schema_version: SCHEMA_VERSION, sets: Vec::new(), anchors, items };
+    let mut files = Vec::new();
     for (((id, group), script_list), dialogue) in groups.into_iter().zip(records).zip(dialogue) {
         let mut actors: Vec<Actor> = group.actors.into_iter().filter(|actor| carriers.contains(&actor.id)).collect();
         for actor in &mut actors {
-            actor.ru = russian.actor(&actor.id);
+            // A name from a plugin in Russian stays.
+            actor.ru = actor.ru.take().or_else(|| russian.actor(&actor.id));
         }
         let file = SetFile {
             actors,
@@ -809,32 +891,9 @@ pub fn build(root: &Path, out: &Path, only: &[String], russian: &Russian) -> Res
             scripts: script_list.into_iter().filter(|record| scripts.contains(&record.id)).collect(),
             dialogue,
         };
-        println!(
-            "{id}: {} carriers, {} references, {} scripts, {} dialogue routes, {} intervention markers",
-            file.actors.len(),
-            file.references.len(),
-            file.scripts.len(),
-            file.dialogue.len(),
-            file.intervention_references.len()
-        );
-        fs::write(out.join(format!("{id}.json")), serde_json::to_vec(&file)?)?;
-        index.sets.push(id);
+        files.push((id, file));
     }
-    fs::write(out.join("index.json"), serde_json::to_vec(&index)?)?;
-    // Run on its own, the transport data joins the manifest that is already there.
-    if out.file_name().is_some_and(|name| name == "transport") {
-        if let Some(parent) = out.parent() {
-            let manifest_path = parent.join("manifest.json");
-            if manifest_path.is_file() {
-                let mut manifest: serde_json::Value = serde_json::from_slice(&fs::read(&manifest_path)?)?;
-                if let Some(object) = manifest.as_object_mut() {
-                    object.insert("transport".to_string(), "transport/index.json".into());
-                    fs::write(manifest_path, serde_json::to_vec(&manifest)?)?;
-                }
-            }
-        }
-    }
-    Ok(())
+    (files, items)
 }
 
 #[cfg(test)]
@@ -992,7 +1051,7 @@ mod tests {
         plugin.objects.push(cell.into());
         plugin.save_path(&path).unwrap();
         let mut group = Group::default();
-        read_plugin(&path, &config(), &mut group).unwrap();
+        read_plugin(&path, &config(), &mut group, false).unwrap();
         assert_eq!(group.actors[0].id, "carrier");
         assert_eq!(group.actors[0].mode.as_deref(), Some("land"));
         assert_eq!(group.actors[0].destinations[0].position[0], -8192.0);

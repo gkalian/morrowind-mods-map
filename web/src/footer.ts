@@ -52,6 +52,7 @@ const CREDITS: { title: StringKey; entries: Credit[] }[] = [
       { name: 'Wyrmhaven', url: 'https://www.nexusmods.com/morrowind/mods/42933', role: 'creditWyrmhaven' },
       { name: 'White Wolf of Lokken', url: 'https://www.nexusmods.com/morrowind/mods/27306', role: 'creditWhiteWolf' },
       { name: 'Lyithdonea: The Azurian Isles', url: 'https://www.nexusmods.com/morrowind/mods/43749', role: 'creditAzurian' },
+      { name: 'Chaos Heart', url: 'https://t.me/chaos_heart', role: 'creditChaosHeart' },
       { name: 'OAAB_Data', url: 'https://www.nexusmods.com/morrowind/mods/49042', role: 'creditOaabData' },
       { name: 'Tamriel', url: 'https://www.nexusmods.com/morrowind/mods/58155', role: 'creditTamriel' },
     ],

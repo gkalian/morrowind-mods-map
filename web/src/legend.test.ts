@@ -48,6 +48,21 @@ describe('the legend', () => {
     expect(onChange).toHaveBeenCalledTimes(2)
   })
 
+  it('shows a Replacement Set alone, and lets the Base Set be switched back on', () => {
+    const overhaul = pluginSet('overhaul', { name: 'Overhaul', replaces: ['morrowind'] })
+    const shown: Shown = { sets: new Set(['morrowind', 'tr']), kinds: { settlement: true, entrance: true, region: true }, regionColours: false, cellGrid: false, transport: new Set() }
+    const onChange = vi.fn()
+    const element = createLegend([morrowind, tr, overhaul], places, shown, onChange, vi.fn(), null, false).element
+    const toggles = [...element.querySelectorAll<HTMLInputElement>('.legend-set > input')]
+    change(toggles[2])
+    expect([...shown.sets]).toEqual(['overhaul'])
+    expect(toggles.map((toggle) => [toggle.checked, toggle.disabled])).toEqual([[false, false], [false, false], [true, false]])
+    change(toggles[0])
+    expect([...shown.sets]).toEqual(['morrowind'])
+    expect(toggles.map((toggle) => [toggle.checked, toggle.disabled])).toEqual([[true, true], [false, false], [false, false]])
+    expect(onChange).toHaveBeenCalledTimes(2)
+  })
+
   it('fills a list of Locations, sorted, the first time it is opened, and picks from it', () => {
     const { element, onPick } = open()
     const lists = element.querySelectorAll<HTMLDetailsElement>('.legend-set details details')

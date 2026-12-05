@@ -15,6 +15,8 @@ russian_data_files = [
   'D:\Mods\Russian\White Wolf of Lokken RUS\Data Files',
   'D:\Mods\Russian\Solstheim Tomb of the Snow Prince RUS\Data Files',
   'D:\Mods\Russian\Wyrmhaven RUS\Data Files',
+  # Chaos Heart is in Russian itself: only its ChaosHeart.cel is read from here.
+  'D:\Mods\Chaos Heart\Data Files',
 ]
 
 # One data directory per mod: the folder that holds its plugin files and its Textures folder.
@@ -30,6 +32,7 @@ wyrmhaven = 'D:\Mods\Wyrmhaven'
 white_wolf_of_lokken = 'D:\Mods\BT_Whitewolf_2_1\Data Files'
 oaab_data = 'D:\Mods\OAAB_Data\00 Core'
 azurian_isles = 'D:\Mods\MD_Azurian Isles\00 Core'
+chaos_heart = 'D:\Mods\Chaos Heart\Data Files'
 
 # Optional and not read by the build: where the downloaded archives are, as a note to yourself.
 [mod_archives]
