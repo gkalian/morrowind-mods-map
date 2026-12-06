@@ -38,6 +38,10 @@ pub struct TransportConfig {
     /// Dialogue topics whose answers move the player as a transport service, with their mode.
     #[serde(default)]
     pub topics: BTreeMap<String, String>,
+    /// Doors that a carrier of the same mode standing in the same interior opens as its service,
+    /// by the id of the door; a trailing `*` matches any ending.
+    #[serde(default)]
+    pub portals: BTreeMap<String, String>,
     /// Places that exist only as interiors, shown at one point on the Map.
     #[serde(default, rename = "anchor")]
     pub anchors: Vec<Anchor>,
@@ -54,7 +58,7 @@ pub struct Anchor {
 
 impl TransportConfig {
     fn validate(&self) -> Result<()> {
-        let tables = [("classes", &self.classes), ("actors", &self.actors), ("gates", &self.gates), ("topics", &self.topics)];
+        let tables = [("classes", &self.classes), ("actors", &self.actors), ("gates", &self.gates), ("topics", &self.topics), ("portals", &self.portals)];
         for (table, entries) in tables {
             for (key, mode) in entries {
                 if !TRANSPORT_MODES.contains(&mode.as_str()) {
@@ -84,8 +88,16 @@ impl TransportConfig {
     }
 
     pub fn gate_mode(&self, item: &str) -> Option<&str> {
+        Self::matching(&self.gates, item)
+    }
+
+    pub fn portal_mode(&self, door: &str) -> Option<&str> {
+        Self::matching(&self.portals, door)
+    }
+
+    fn matching<'a>(table: &'a BTreeMap<String, String>, item: &str) -> Option<&'a str> {
         let item = item.to_ascii_lowercase();
-        self.gates.iter().find_map(|(pattern, mode)| {
+        table.iter().find_map(|(pattern, mode)| {
             let pattern = pattern.to_ascii_lowercase();
             let matched = match pattern.strip_suffix('*') {
                 Some(prefix) => item.starts_with(prefix),

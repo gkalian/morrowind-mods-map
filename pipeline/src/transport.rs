@@ -43,10 +43,13 @@ impl From<&TravelDestination> for Destination {
 /// A condition of an `if` or `elseif` block, as far as the transport data needs to tell.
 #[derive(Clone, Debug, PartialEq)]
 enum Condition {
-    /// A comparison of a variable with a number, by whether it holds when the variable is 1 and 0.
-    Variable { name: String, at_one: bool, at_zero: bool },
+    /// A comparison of a variable with a number, by whether it holds when the variable is 1 and 0,
+    /// and the number when the comparison is `==`.
+    Variable { name: String, at_one: bool, at_zero: bool, equals: Option<f64> },
     /// The player, or whoever runs the script, carries the item.
     Carries(String),
+    /// The player, or whoever runs the script, does not carry the item.
+    Lacks(String),
     /// `GetDisabled`: whether the actor itself is enabled, which says nothing of when.
     Disabled,
     Other,
@@ -55,7 +58,9 @@ enum Condition {
 impl Condition {
     fn negated(&self) -> Self {
         match self {
-            Self::Variable { name, at_one, at_zero } => Self::Variable { name: name.clone(), at_one: !at_one, at_zero: !at_zero },
+            Self::Variable { name, at_one, at_zero, .. } => Self::Variable { name: name.clone(), at_one: !at_one, at_zero: !at_zero, equals: None },
+            Self::Carries(item) => Self::Lacks(item.clone()),
+            Self::Lacks(item) => Self::Carries(item.clone()),
             Self::Disabled => Self::Disabled,
             _ => Self::Other,
         }
@@ -70,28 +75,38 @@ impl Condition {
         if compact.contains("getdisabled") {
             return Self::Disabled;
         }
+        if compact == "onactivate" {
+            return Self::Variable { name: compact, at_one: true, at_zero: false, equals: None };
+        }
         let Some((left, operator, number)) = comparison(&compact) else { return Self::Other };
         if let Some(position) = left.find("getitemcount") {
             let item = left[position + "getitemcount".len()..].trim_matches('"').to_string();
             let holds = |count: f64| compare(count, operator, number);
-            return if !item.is_empty() && holds(1.0) && !holds(0.0) { Self::Carries(item) } else { Self::Other };
+            return match (item.is_empty(), holds(1.0), holds(0.0)) {
+                (false, true, false) => Self::Carries(item),
+                (false, false, true) => Self::Lacks(item),
+                _ => Self::Other,
+            };
         }
         let name = left.trim_matches('"');
         if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
             return Self::Other;
         }
-        Self::Variable { name: name.to_string(), at_one: compare(1.0, operator, number), at_zero: compare(0.0, operator, number) }
+        Self::Variable {
+            name: name.to_string(),
+            at_one: compare(1.0, operator, number),
+            at_zero: compare(0.0, operator, number),
+            equals: (operator == "==").then_some(number),
+        }
     }
 }
 
-/// Splits `left<op>number`, taking the last operator so that `->` stays in `left`.
+/// Splits `left<op>number`, taking the last operator followed by a number so that `->` stays in `left`.
 fn comparison(compact: &str) -> Option<(&str, &'static str, f64)> {
-    for operator in ["==", "!=", ">=", "<=", ">", "<"] {
-        if let Some((left, right)) = compact.rsplit_once(operator) {
-            return right.parse().ok().map(|number| (left, operator, number));
-        }
-    }
-    None
+    ["==", "!=", ">=", "<=", ">", "<"].into_iter().find_map(|operator| {
+        let (left, right) = compact.rsplit_once(operator)?;
+        right.parse().ok().map(|number| (left, operator, number))
+    })
 }
 
 fn compare(value: f64, operator: &str, number: f64) -> bool {
@@ -114,8 +129,8 @@ enum Action {
     MovesActor(String, Destination),
     /// `Enable` (true) or `Disable` (false) of whoever runs the script.
     Shows(bool),
-    /// `set name to 1`.
-    SetsToOne(String),
+    /// `set name to` a number.
+    Sets(String, f64),
     /// `StartScript name`.
     Starts(String),
 }
@@ -132,6 +147,18 @@ struct Statement {
 type Switches = Vec<(String, bool)>;
 
 impl Statement {
+    /// The variable and number of the innermost `==` the line depends on.
+    fn chosen_by(&self) -> Option<(String, f64)> {
+        self.conditions.iter().rev().find_map(|c| match c {
+            Condition::Variable { name, equals: Some(value), .. } => Some((name.clone(), *value)),
+            _ => None,
+        })
+    }
+
+    fn activated(&self) -> bool {
+        self.conditions.iter().any(|c| matches!(c, Condition::Variable { name, at_one: true, at_zero: false, .. } if name == "onactivate"))
+    }
+
     fn items(&self) -> Vec<String> {
         self.conditions.iter().filter_map(|c| if let Condition::Carries(item) = c { Some(item.clone()) } else { None }).collect()
     }
@@ -140,7 +167,7 @@ impl Statement {
         self.conditions
             .iter()
             .filter_map(|c| match c {
-                Condition::Variable { name, at_one, at_zero } if at_one != at_zero => Some((name.clone(), *at_one)),
+                Condition::Variable { name, at_one, at_zero, .. } if at_one != at_zero => Some((name.clone(), *at_one)),
                 _ => None,
             })
             .collect()
@@ -193,7 +220,7 @@ fn action(line: &str) -> Option<Action> {
     match words.as_slice() {
         ["enable"] => Some(Action::Shows(true)),
         ["disable"] => Some(Action::Shows(false)),
-        ["set", name, "to", "1"] => Some(Action::SetsToOne(name.to_string())),
+        ["set", name, "to", value] => value.parse().ok().map(|value| Action::Sets(name.to_string(), value)),
         ["startscript", ..] => {
             let name = lower.trim()["startscript".len()..].trim_start_matches([' ', '\t', ',']).trim().trim_matches('"').trim();
             (!name.is_empty()).then(|| Action::Starts(name.to_string()))
@@ -253,6 +280,12 @@ struct ScriptFacts {
     player_moves: Vec<Destination>,
     /// Variables set to 1 outside of any condition.
     sets_to_one: Vec<String>,
+    /// Variables set to a number on activation, choosing a move of another script.
+    chooses: Vec<(String, f64)>,
+    /// Moves of the player on the number a variable holds, with the configured mode and the
+    /// items of the script that has them: one checks for a configured item somewhere.
+    chosen_moves: Vec<(String, f64, Destination)>,
+    chosen_mode: Option<(String, Vec<String>)>,
 }
 
 fn script_facts(script: &Script, config: &TransportConfig) -> ScriptFacts {
@@ -261,10 +294,24 @@ fn script_facts(script: &Script, config: &TransportConfig) -> ScriptFacts {
         deleted: script.flags.contains(ObjectFlags::DELETED),
         ..ScriptFacts::default()
     };
-    for statement in statements(&script.text) {
+    let statements = statements(&script.text);
+    let checked: Vec<String> = statements.iter().flat_map(|statement| statement.conditions.iter()).filter_map(|c| match c {
+        Condition::Carries(item) | Condition::Lacks(item) => Some(item.clone()),
+        _ => None,
+    }).collect();
+    let configured: Vec<(String, &str)> = checked.into_iter().filter_map(|item| config.gate_mode(&item).map(|mode| (item, mode))).collect();
+    if let Some((_, mode)) = configured.first() {
+        let mut items: Vec<String> = configured.iter().filter(|(_, other)| other == mode).map(|(item, _)| item.clone()).collect();
+        items.dedup();
+        facts.chosen_mode = Some((mode.to_string(), items));
+    }
+    for statement in statements {
         match &statement.action {
             Action::MovesPlayer(destination) => {
                 facts.player_moves.push(destination.clone());
+                if let Some((name, value)) = statement.chosen_by() {
+                    facts.chosen_moves.push((name, value, destination.clone()));
+                }
                 let items = statement.items();
                 if let Some(mode) = items.iter().find_map(|item| config.gate_mode(item)) {
                     let gate = Gate { to: destination.clone(), items, mode: mode.to_string() };
@@ -275,7 +322,8 @@ fn script_facts(script: &Script, config: &TransportConfig) -> ScriptFacts {
             }
             Action::MovesActor(actor, destination) => facts.moves.push((actor.clone(), statement.switches(), destination.clone())),
             Action::Shows(enable) => facts.shows.push((*enable, statement.switches(), statement.has_other_conditions())),
-            Action::SetsToOne(name) if statement.conditions.is_empty() => facts.sets_to_one.push(name.clone()),
+            Action::Sets(name, value) if *value == 1.0 && statement.conditions.is_empty() => facts.sets_to_one.push(name.clone()),
+            Action::Sets(name, value) if *value > 0.0 && statement.activated() => facts.chooses.push((name.clone(), *value)),
             _ => {}
         }
     }
@@ -313,6 +361,9 @@ struct Reference {
     /// The name of the exterior Cell, for Intervention markers.
     #[serde(skip_serializing_if = "Option::is_none")]
     location: Option<String>,
+    /// Moves of the player that the objects around this one choose, such as bells.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    gates: Vec<Gate>,
 }
 
 #[derive(Serialize)]
@@ -367,10 +418,20 @@ struct DialogueTravel {
     items: Vec<String>,
 }
 
+/// A placed door that a carrier of its mode opens for the player in the interior it stands in.
+struct Portal {
+    key: String,
+    door: String,
+    cell: String,
+    mode: String,
+    to: Destination,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct DialogueRoute {
     actor: String,
+    /// The dialogue topic, or the id of the portal door that the character opens.
     topic: String,
     mode: String,
     to: Destination,
@@ -385,6 +446,7 @@ struct Group {
     activators: Vec<ActivatorRecord>,
     scripts: Vec<ScriptFacts>,
     dialogue: Vec<DialogueTravel>,
+    portals: Vec<Portal>,
     globals: HashSet<String>,
     /// Scripts the game runs from the start.
     start_scripts: HashSet<String>,
@@ -555,7 +617,13 @@ fn read_plugin(path: &Path, config: &TransportConfig, group: &mut Group, russian
             group.interiors.insert(cell.name.to_lowercase());
         }
     }
-    group.references.extend(collect_references(&plugin, path));
+    let references = collect_references(&plugin, path);
+    for reference in &references {
+        if let (Some(mode), Some(to)) = (config.portal_mode(&reference.actor), &reference.destination) {
+            group.portals.push(Portal { key: reference.key.clone(), door: reference.actor.clone(), cell: reference.cell.clone(), mode: mode.to_string(), to: to.clone() });
+        }
+    }
+    group.references.extend(references);
     Ok(())
 }
 
@@ -580,6 +648,7 @@ fn collect_references(plugin: &Plugin, path: &Path) -> Vec<Reference> {
                 deleted: reference.deleted.unwrap_or(false),
                 destination: reference.destination.as_ref().map(Destination::from),
                 location: (!cell.name.is_empty() && is_intervention(&reference.id)).then(|| cell.name.clone()),
+                gates: Vec::new(),
             });
         }
     }
@@ -747,10 +816,12 @@ fn derive(mut groups: Vec<(String, Group)>, russian: &Russian) -> (Vec<(String, 
             script.player_moves.iter_mut().for_each(outside);
             script.gates.iter_mut().for_each(|gate| outside(&mut gate.to));
             script.moves.iter_mut().for_each(|(_, _, to)| outside(to));
+            script.chosen_moves.iter_mut().for_each(|(_, _, to)| outside(to));
         }
         for travel in &mut group.dialogue {
             travel.moves.iter_mut().for_each(outside);
         }
+        group.portals.iter_mut().for_each(|portal| outside(&mut portal.to));
     }
 
     let globals = installed_globals(&groups);
@@ -778,6 +849,75 @@ fn derive(mut groups: Vec<(String, Group)>, russian: &Russian) -> (Vec<(String, 
             carriers.insert(actor.id.clone());
         }
     }
+
+    // Portal doors, as the last plugin places them, by the interior they stand in; and the
+    // carriers of the same mode standing there, who open them. One that its script enables and
+    // disables is not: such as the likeness of the carrier at the far end, seen through the portal.
+    let placed: HashMap<&str, &Reference> = groups.iter().flat_map(|(_, group)| &group.references).map(|reference| (reference.key.as_str(), reference)).collect();
+    let mut portal_doors: HashMap<&str, (usize, &Portal)> = HashMap::new();
+    for (index, (_, group)) in groups.iter().enumerate() {
+        for portal in &group.portals {
+            portal_doors.insert(&portal.key, (index, portal));
+        }
+    }
+    let mut portals: HashMap<&str, Vec<(usize, &Portal)>> = HashMap::new();
+    for (key, (index, portal)) in portal_doors {
+        let current = placed.get(key).is_some_and(|reference| !reference.deleted && reference.actor == portal.door && reference.cell == portal.cell);
+        if current && !portal.cell.is_empty() && portal.to.cell != portal.cell {
+            portals.entry(&portal.cell).or_default().push((index, portal));
+        }
+    }
+    let shown_by_script: HashSet<&str> =
+        groups.iter().flat_map(|(_, group)| &group.scripts).filter(|script| !script.shows.is_empty()).map(|script| script.id.as_str()).collect();
+    let modes: HashMap<&str, Option<&str>> = groups
+        .iter()
+        .flat_map(|(_, group)| &group.actors)
+        .map(|actor| (actor.id.as_str(), actor.mode.as_deref().filter(|_| !shown_by_script.contains(actor.script.as_str()))))
+        .collect();
+    let mut openers: Vec<(String, usize, &Portal)> = Vec::new();
+    for reference in placed.values().filter(|reference| !reference.deleted) {
+        let Some(Some(mode)) = modes.get(reference.actor.as_str()) else { continue };
+        for (index, portal) in portals.get(reference.cell.as_str()).into_iter().flatten() {
+            if portal.mode == *mode {
+                openers.push((reference.actor.clone(), *index, portal));
+                carriers.insert(reference.actor.clone());
+            }
+        }
+    }
+    openers.sort_by(|a, b| (&a.0, &a.2.key).cmp(&(&b.0, &b.2.key)));
+
+    // Activators that move the player to where an activator next to them chooses, such as the
+    // ash statues of Chaos Heart and their bells: gates of each placed one, by what stands by it.
+    let script_facts: HashMap<&str, &ScriptFacts> = groups.iter().flat_map(|(_, group)| &group.scripts).map(|script| (script.id.as_str(), script)).collect();
+    let activator_scripts: HashMap<&str, &str> =
+        groups.iter().flat_map(|(_, group)| &group.activators).map(|item| (item.id.as_str(), item.script.as_str())).collect();
+    let facts_of = |reference: &Reference| activator_scripts.get(reference.actor.as_str()).and_then(|script| script_facts.get(script)).copied();
+    let mut by_cell: HashMap<&str, Vec<&Reference>> = HashMap::new();
+    for reference in placed.values().filter(|reference| !reference.deleted && !reference.cell.is_empty()) {
+        by_cell.entry(&reference.cell).or_default().push(reference);
+    }
+    let mut chosen: HashMap<String, Vec<Gate>> = HashMap::new();
+    for reference in placed.values().filter(|reference| !reference.deleted && !reference.cell.is_empty()) {
+        let Some(facts) = facts_of(reference) else { continue };
+        let Some((mode, _)) = &facts.chosen_mode else { continue };
+        let choices: HashSet<(String, u64)> = by_cell[reference.cell.as_str()]
+            .iter()
+            .filter_map(|other| facts_of(other))
+            .flat_map(|other| other.chooses.iter().map(|(name, value)| (name.clone(), value.to_bits())))
+            .collect();
+        let mut gates: Vec<Gate> = Vec::new();
+        for (name, value, to) in &facts.chosen_moves {
+            // A statue often sends to two places in one hall, by the stage of a quest.
+            if choices.contains(&(name.clone(), value.to_bits())) && to.cell != reference.cell && !gates.iter().any(|gate| gate.to.cell == to.cell) {
+                // The offering only calls the bells: the route needs nothing to show.
+                gates.push(Gate { to: to.clone(), items: Vec::new(), mode: mode.clone() });
+            }
+        }
+        if !gates.is_empty() {
+            chosen.insert(reference.key.clone(), gates);
+        }
+    }
+
     let mut unknown: Vec<String> = groups
         .iter()
         .flat_map(|(_, group)| &group.actors)
@@ -818,6 +958,11 @@ fn derive(mut groups: Vec<(String, Group)>, russian: &Russian) -> (Vec<(String, 
             cells.extend(started(travel).into_iter().map(|d| d.cell));
         }
     }
+    cells.extend(openers.iter().map(|(_, _, portal)| portal.to.cell.clone()));
+    for (key, gates) in &chosen {
+        cells.push(placed[key.as_str()].cell.clone());
+        cells.extend(gates.iter().map(|gate| gate.to.cell.clone()));
+    }
     for record in all_records() {
         cells.extend(record.gates.iter().map(|gate| gate.to.cell.clone()));
         cells.extend(record.moves.iter().map(|m| m.to.cell.clone()));
@@ -842,6 +987,7 @@ fn derive(mut groups: Vec<(String, Group)>, russian: &Russian) -> (Vec<(String, 
         .filter(|reference| {
             carriers.contains(&reference.actor)
                 || activators.contains(&reference.actor)
+                || chosen.contains_key(&reference.key)
                 || (reference.destination.is_some() && interiors.contains(&reference.cell))
         })
         .map(|reference| reference.key.clone())
@@ -862,7 +1008,8 @@ fn derive(mut groups: Vec<(String, Group)>, russian: &Russian) -> (Vec<(String, 
         .collect();
     let dialogue: Vec<Vec<DialogueRoute>> = groups
         .iter()
-        .map(|(_, group)| {
+        .enumerate()
+        .map(|(index, (_, group))| {
             let mut routes: Vec<DialogueRoute> = Vec::new();
             for travel in &group.dialogue {
                 for to in started(travel) {
@@ -870,6 +1017,12 @@ fn derive(mut groups: Vec<(String, Group)>, russian: &Russian) -> (Vec<(String, 
                     if !routes.iter().any(|route| route.actor == travel.actor && route.to == to && route.items == travel.items) {
                         routes.push(DialogueRoute { actor: travel.actor.clone(), topic: travel.topic.clone(), mode: travel.mode.clone(), to, items: travel.items.clone() });
                     }
+                }
+            }
+            for (actor, _, portal) in openers.iter().filter(|(_, group, _)| *group == index) {
+                // A hall often has two doors to the same one.
+                if !routes.iter().any(|route| &route.actor == actor && route.to.cell == portal.to.cell) {
+                    routes.push(DialogueRoute { actor: actor.clone(), topic: portal.door.clone(), mode: portal.mode.clone(), to: portal.to.clone(), items: Vec::new() });
                 }
             }
             routes
@@ -886,7 +1039,12 @@ fn derive(mut groups: Vec<(String, Group)>, russian: &Russian) -> (Vec<(String, 
         let file = SetFile {
             actors,
             intervention_references: group.references.iter().filter(|reference| markers.contains(&reference.key)).cloned().collect(),
-            references: group.references.into_iter().filter(|reference| relevant.contains(&reference.key)).collect(),
+            references: group
+                .references
+                .into_iter()
+                .filter(|reference| relevant.contains(&reference.key))
+                .map(|reference| Reference { gates: chosen.get(&reference.key).cloned().unwrap_or_default(), ..reference })
+                .collect(),
             activators: group.activators.into_iter().filter(|item| activators.contains(&item.id)).collect(),
             scripts: script_list.into_iter().filter(|record| scripts.contains(&record.id)).collect(),
             dialogue,
@@ -904,8 +1062,9 @@ mod tests {
         toml::from_str(
             r#"
             classes = { shipmaster = "water", caravaner = "land" }
-            gates = { "index_*" = "propylon" }
             topics = { "transport to Mournhold" = "magic" }
+            portals = { "portal_*" = "guild" }
+            gates = { "index_*" = "propylon", "ash_statue" = "magic" }
             "#,
         )
         .unwrap()
@@ -930,7 +1089,7 @@ mod tests {
             Some(Action::MovesActor("pc_m0_tituscorilex".into(), Destination { position: [60894.0, -143581.0, 338.0], cell: "ebonheart".into() }))
         );
         assert_eq!(action("StartScript, \"MHTransportScript\""), Some(Action::Starts("mhtransportscript".into())));
-        assert_eq!(action("set T_Glob_Installed_TR to 1"), Some(Action::SetsToOne("t_glob_installed_tr".into())));
+        assert_eq!(action("set T_Glob_Installed_TR to 1"), Some(Action::Sets("t_glob_installed_tr".into(), 1.0)));
         assert_eq!(action("PositionCell 1 2 3 0 \"Self\""), None);
         assert_eq!(without_comment("MessageBox \"a; b\" ; note"), "MessageBox \"a; b\" ");
     }
@@ -1023,6 +1182,111 @@ mod tests {
         assert_eq!(travel.items, vec!["ticket".to_string()]);
         let other = Dialogue { id: "must be stopped".into(), ..Dialogue::default() };
         assert!(dialogue_travel(&other, &info, &config()).is_none());
+    }
+
+    #[test]
+    fn gives_a_carrier_the_portal_doors_of_the_interior_it_stands_in() {
+        let reference = |key: &str, actor: &str, cell: &str, to: Option<&str>, deleted: bool| Reference {
+            key: key.into(),
+            actor: actor.into(),
+            cell: cell.into(),
+            position: [0.0; 3],
+            deleted,
+            destination: to.map(|cell| Destination { position: [1.0, 2.0, 3.0], cell: cell.into() }),
+            location: None,
+            gates: Vec::new(),
+        };
+        let guide = |id: &str| Actor { id: id.into(), name: id.into(), ru: None, mode: Some("guild".into()), script: String::new(), deleted: false, destinations: Vec::new(), class: "Guild Guide".into() };
+        let portal = |key: &str, cell: &str, to: &str| Portal { key: key.into(), door: "portal_door".into(), cell: cell.into(), mode: "guild".into(), to: Destination { position: [1.0, 2.0, 3.0], cell: to.into() } };
+        let group = Group {
+            actors: vec![
+                guide("balmora guide"),
+                guide("vivec guide"),
+                Actor { mode: Some("water".into()), ..guide("shipmaster") },
+                Actor { script: "likeness_sc".into(), ..guide("vivec guide likeness") },
+            ],
+            scripts: vec![ScriptFacts { id: "likeness_sc".into(), shows: vec![(true, Vec::new(), true)], ..ScriptFacts::default() }],
+            references: vec![
+                reference("m:1", "balmora guide", "balmora guild", None, false),
+                reference("m:2", "vivec guide", "vivec guild", None, false),
+                reference("m:3", "shipmaster", "balmora guild", None, false),
+                reference("m:7", "vivec guide likeness", "balmora guild", None, false),
+                reference("m:8", "portal_door", "balmora guild", Some("vivec guild"), false),
+                reference("m:4", "portal_door", "balmora guild", Some("vivec guild"), false),
+                reference("m:5", "portal_door", "balmora guild", Some("ald guild"), false),
+                reference("m:6", "portal_door", "vivec guild", Some("balmora guild"), false),
+                // Taken away by a later plugin.
+                reference("m:6", "portal_door", "vivec guild", None, true),
+            ],
+            portals: vec![
+                portal("m:4", "balmora guild", "vivec guild"),
+                portal("m:5", "balmora guild", "ald guild"),
+                portal("m:6", "vivec guild", "balmora guild"),
+                Portal { to: Destination { position: [9.0; 3], cell: "vivec guild".into() }, ..portal("m:8", "balmora guild", "vivec guild") },
+            ],
+            interiors: ["balmora guild", "vivec guild", "ald guild"].map(String::from).into(),
+            ..Group::default()
+        };
+        let (files, _) = derive(vec![("overhaul".into(), group)], &Russian::default());
+        let file = &files[0].1;
+        let routes: Vec<(&str, &str, &str)> = file.dialogue.iter().map(|route| (route.actor.as_str(), route.mode.as_str(), route.to.cell.as_str())).collect();
+        assert_eq!(routes, vec![("balmora guide", "guild", "vivec guild"), ("balmora guide", "guild", "ald guild")]);
+        let actors: Vec<&str> = file.actors.iter().map(|actor| actor.id.as_str()).collect();
+        assert_eq!(actors, vec!["balmora guide"]);
+    }
+
+    #[test]
+    fn sends_from_a_statue_where_the_bells_by_it_choose() {
+        let statue = facts(concat!(
+            "if ( OnActivate )\n\tif ( Player->GetItemCount \"Ash_Statue\" < 1 )\n\t\tMessageBox \"No\"\n\telse\n\t\tset Teleport to -10\n\tendif\nendif\n",
+            "if ( Teleport == 1 )\n\tset Teleport to 0\n\tPlayer->PositionCell 1 2 3 0 \"Ald-ruhn, House\"\n",
+            "elseif ( Teleport == 2 )\n\tif ( Stage < 8 )\n\t\tPlayer->PositionCell 4 5 6 0 \"Kogoruhn, Temple\"\n\telse\n\t\tPlayer->PositionCell 7 8 9 0 \"Kogoruhn, Temple\"\n\tendif\n",
+            "elseif ( Teleport == 3 )\n\tPlayer->PositionCell 1 1 1 0 \"Balmora, House\"\nendif",
+        ));
+        assert_eq!(statue.chosen_mode, Some(("magic".to_string(), vec!["ash_statue".to_string()])));
+        assert_eq!(statue.chosen_moves.len(), 4);
+        let bell = |value: u8| facts(&format!("if ( Teleport == -10 )\n\tenable\nendif\nif ( OnActivate )\n\tPlaySound3D \"bell1\"\n\tset Teleport to {value}\nendif"));
+        let (one, two) = (bell(1), bell(2));
+        assert_eq!(one.chooses, vec![("teleport".to_string(), 1.0)]);
+
+        let script = |id: &str, mut facts: ScriptFacts| {
+            facts.id = id.into();
+            facts
+        };
+        let activator = |id: &str, script: &str| ActivatorRecord { id: id.into(), script: script.into(), deleted: false };
+        let reference = |key: &str, actor: &str, cell: &str| Reference {
+            key: key.into(),
+            actor: actor.into(),
+            cell: cell.into(),
+            position: [0.0; 3],
+            deleted: false,
+            destination: None,
+            location: None,
+            gates: Vec::new(),
+        };
+        let group = Group {
+            scripts: vec![script("statue_sc", statue), script("bell_1", one), script("bell_2", two)],
+            activators: vec![activator("statue", "statue_sc"), activator("bell_1", "bell_1"), activator("bell_2", "bell_2")],
+            references: vec![
+                reference("m:1", "statue", "balmora, house"),
+                reference("m:2", "bell_1", "balmora, house"),
+                reference("m:3", "bell_2", "balmora, house"),
+                // No bell by this statue.
+                reference("m:4", "statue", "shrine"),
+                // No statue by this bell.
+                reference("m:5", "bell_1", "temple"),
+            ],
+            interiors: ["balmora, house", "ald-ruhn, house", "kogoruhn, temple", "shrine", "temple"].map(String::from).into(),
+            ..Group::default()
+        };
+        let (files, items) = derive(vec![("overhaul".into(), group)], &Russian::default());
+        let references = &files[0].1.references;
+        let statue = references.iter().find(|reference| reference.key == "m:1").unwrap();
+        let cells: Vec<&str> = statue.gates.iter().map(|gate| gate.to.cell.as_str()).collect();
+        assert_eq!(cells, vec!["ald-ruhn, house", "kogoruhn, temple"]);
+        assert_eq!((statue.gates[0].mode.as_str(), statue.gates[0].items.len()), ("magic", 0));
+        assert!(!references.iter().any(|reference| reference.key == "m:4" || reference.key == "m:5"));
+        assert!(!items.contains_key("ash_statue"));
     }
 
     #[test]

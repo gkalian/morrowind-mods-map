@@ -148,6 +148,14 @@ describe('buildTransport', () => {
     expect(build(transport, ['base', 'mod']).routes).toHaveLength(0)
   })
 
+  it('takes the gates of a placed activator from the reference', () => {
+    const transport = data({ base: {
+      references: [{ ...ref('statue', 'statue', 0, 'hall-a'), gates: [{ to: destination(0, 'hall-b'), items: [], mode: 'magic' }] },
+        ref('door-a', 'door', 0, 'hall-a', destination(8192)), ref('door-b', 'door', 0, 'hall-b', destination(-8192))],
+    } })
+    expect(routes(build(transport, ['base']))).toEqual([['magic:hall-a', 'magic:hall-b', 'magic']])
+  })
+
   it('places transport to and from a place without exterior at its anchor', () => {
     const anchor: Anchor = { cells: 'mournhold', x: 23.5, y: -27.5, name: 'Mournhold', ru: 'Морнхолд' }
     const transport = data({ base: {

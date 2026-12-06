@@ -9,7 +9,7 @@ export type TransportMode = 'land' | 'water' | 'air' | 'guild' | 'magic' | 'prop
 export interface Named { name: string; ru?: string }
 export interface Destination { position: [number, number, number]; cell: string }
 export interface Actor extends Named { id: string; mode: TransportMode | null; script: string; deleted: boolean; destinations: Destination[] }
-export interface TransportReference { key: string; actor: string; cell: string; position: [number, number, number]; deleted: boolean; destination: Destination | null; location?: string }
+export interface TransportReference { key: string; actor: string; cell: string; position: [number, number, number]; deleted: boolean; destination: Destination | null; location?: string; gates?: Gate[] }
 export interface ActivatorRecord { id: string; script: string; deleted: boolean }
 export interface Gate { to: Destination; items: string[]; mode: TransportMode }
 export interface ScriptRecord { id: string; deleted: boolean; requires?: string[]; excludedBy?: string[]; conditional?: boolean; moves?: { actor: string; set: string; to: Destination }[]; gates?: Gate[] }
@@ -208,16 +208,17 @@ export function buildTransport(data: TransportData, manifest: Manifest, enabled:
     }
   }
 
-  // Activators that move the player who carries an item, such as propylons.
+  // Activators that move the player who carries an item, such as propylons; a placed one may
+  // have gates of its own, chosen by what stands by it.
   const pointId = (mode: TransportMode, cell: string, at: { position: Point; anchor?: Anchor }) =>
     at.anchor ? `anchor:${at.anchor.cells}` : cell ? `${mode}:${cell}` : `${mode}:${Math.round(at.position[0])}:${Math.round(at.position[1])}`
   for (const ref of references.values()) {
     const activator = activators.get(ref.actor)
-    const facts = activator ? scripts.get(activator.script) : undefined
-    if (!facts?.gates?.length) continue
+    const gates = ref.gates ?? (activator ? scripts.get(activator.script)?.gates : undefined)
+    if (!gates?.length) continue
     const from = place(ref.cell, ref.position)
     if (!from) continue
-    for (const gate of facts.gates) {
+    for (const gate of gates) {
       if (ref.cell && gate.to.cell === ref.cell) continue
       const to = place(gate.to.cell, gate.to.position)
       if (!to) continue

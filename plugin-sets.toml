@@ -107,11 +107,16 @@ classes = { "Shipmaster" = "water", "Gondolier" = "water", "T_Mw_RiverstriderSer
 # Carriers whose class does not tell the mode, by their id.
 actors = { "TR_m7_Relenu Drolan" = "air", "TR_m7_Ulath-Bael" = "air", "TR_m4_Nassuran Omoril" = "land", "TR_m1_DaedrothGindaman" = "guild", "Blatta Hateria" = "water", "vevrana aryon" = "water", "rindral dralor" = "water", "az_Regatto Ranyon" = "water", "adraria emayn" = "water", "elano sanuty" = "water", "_CHRGt_SlaveTrader" = "water" }
 # An activator script that moves the player while the player carries one of these items is a
-# route of this mode; `*` at the end matches any ending.
-gates = { "index_*" = "propylon", "T_De_Index_*" = "propylon" }
+# route of this mode; `*` at the end matches any ending. So is one that checks for the item and
+# then moves the player to where an activator next to it chooses, such as Chaos Heart's ash
+# statue of the Sixth House and its bells.
+gates = { "index_*" = "propylon", "T_De_Index_*" = "propylon", "misc_6th_ash_statue_01" = "magic" }
 # Dialogue topics in which a character moves the player as a transport service. Other answers
 # that move the player are quest events and are left out.
 topics = { "transport to Mournhold" = "magic", "transport to Vvardenfell" = "magic" }
+# Doors that a carrier of the same mode standing in the same interior opens for the player, such
+# as the portals of Chaos Heart's Mages Guild: routes of that carrier to where the doors lead.
+portals = { "PortalDoor_GM_*" = "guild" }
 
 # Mournhold is all interiors; the Map shows it at this point on the old landmass of the backdrop.
 [[transport.anchor]]
