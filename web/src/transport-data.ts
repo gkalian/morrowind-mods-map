@@ -49,13 +49,13 @@ type Point = [number, number, number]
 
 export async function loadTransport(manifest: Manifest): Promise<TransportData | null> {
   if (!manifest.transport) return null
-  const response = await fetch(`data/${manifest.transport}`)
+  const response = await fetch(`${manifest.root}${manifest.transport}`)
   if (!response.ok) throw new Error(`Transport index: ${response.status}`)
   const index = await response.json() as { schemaVersion: number; sets: string[]; anchors?: Anchor[]; items?: Record<string, Named> }
   if (index.schemaVersion !== TRANSPORT_SCHEMA || !Array.isArray(index.sets)) throw new Error('Transport data is from another version; regenerate it')
   const root = manifest.transport.slice(0, manifest.transport.lastIndexOf('/') + 1)
   const groups = await Promise.all(manifest.sets.filter((set) => index.sets.includes(set.id)).map(async (set) => {
-    const file = await fetch(`data/${root}${encodeURIComponent(set.id)}.json`)
+    const file = await fetch(`${manifest.root}${root}${encodeURIComponent(set.id)}.json`)
     if (!file.ok) throw new Error(`Transport data: ${file.status}`)
     const changes = await file.json() as TransportChanges
     if (!Array.isArray(changes.actors) || !Array.isArray(changes.references)) throw new Error('Invalid transport data')

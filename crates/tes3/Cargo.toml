@@ -1,0 +1,22 @@
+[package]
+# Not `tes3`: that is the name of the library underneath, and `cargo -p tes3` would not know which.
+name = "esmap-tes3"
+version = "0.1.0"
+edition = "2021"
+description = "Reads what the Map needs from Morrowind's files: data folders and archives, landscape, models"
+license = "MIT"
+
+[features]
+# Writers of made-up Morrowind files, for the tests of this crate and of the crates built on it.
+write = []
+
+[dependencies]
+anyhow = "1"
+image = { version = "0.25", default-features = false, features = ["dds", "tga", "bmp", "png"] }
+
+# The record, archive and model formats themselves; re-exported as `esp`, `bsa` and `nif`.
+[dependencies.upstream]
+package = "tes3"
+git = "https://github.com/Greatness7/tes3"
+default-features = false
+features = ["esp", "bsa", "nif"]

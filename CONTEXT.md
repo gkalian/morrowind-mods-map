@@ -1,14 +1,26 @@
 # Elderscrolls Morrowind Mods Map
 
-An interactive web map of the Morrowind game world and its large landmass mods, generated from the game's own plugin files.
+An interactive web map of the Morrowind and Skyrim game worlds and their large landmass mods, generated from the games' own plugin files.
 
 ## Language
 
 ### World
 
+**Game**:
+One of the games the site shows, Morrowind or Skyrim Special Edition, with its own Plugin Sets, Maps and data. The viewer picks it on the start screen or with the selector in the panel header, and the choice is remembered.
+_Avoid_: Edition, version, site
+
+**World**:
+A worldspace of a Game: a cell grid of its own, such as Tamriel, Solstheim or Blackreach in Skyrim. Morrowind and its landmass mods have a single World. Two Worlds may use the same Cell coordinates for unrelated places.
+_Avoid_: Worldspace (in prose), map, level
+
+**Overlay World**:
+A World that stands where its parent World would show it, such as the city of Whiterun inside Tamriel, and is therefore drawn into its parent's Map. Which Worlds overlay their parent is set in the Game's configuration, because the plugins do not tell it.
+_Avoid_: Child world, city world, sub-world
+
 **Map**:
-The single shared view of every landmass, laid out on the one cell grid that Morrowind and its landmass mods all use.
-_Avoid_: World (UESP's per-mod "worlds" do not exist here)
+The view of one World with every Overlay World drawn into it. For Morrowind it is the single shared view of every landmass, laid out on the one cell grid that Morrowind and its landmass mods all use.
+_Avoid_: World (a World is the game's grid, the Map is our picture of it)
 
 **Cell**:
 One square of the exterior grid, addressed by integer grid coordinates.
@@ -23,7 +35,7 @@ A group of plugin files that the viewer switches on or off as one unit in the le
 _Avoid_: Mod, addon, world, layer
 
 **Base Set**:
-The Morrowind Plugin Set, which is always on and cannot be switched off.
+The Plugin Set of the Game itself, which is always on and cannot be switched off: Morrowind with Tribunal, or Skyrim with Update and its three DLC.
 _Avoid_: Vanilla, MTB (Bloodmoon is its own Plugin Set and can be switched off)
 
 **Backdrop Set**:
@@ -41,21 +53,26 @@ A named place shown on the Map and found by search, whether or not its Plugin Se
 _Avoid_: Marker, POI, place
 
 **Settlement**:
-A Location that is a named exterior Cell, such as a town or village.
+A Location that is a town or village: in Morrowind a named exterior Cell, in Skyrim a map marker of the city, town or settlement type.
 _Avoid_: City, town
 
+**Landmark**:
+A Skyrim Location that is a map marker of any other type, such as a cave, fort or ruin. Its type is shown with the game's own map icon and named in its tooltip and in search.
+_Avoid_: Marker, POI, dungeon
+
 **Interior Entrance**:
-A Location that marks where an interior is entered from the exterior, named after that interior. Doors of one interior that stand close together are a single Interior Entrance. The interior itself is never drawn.
+A Location that marks where an interior is entered from the exterior, named after that interior. Doors of one interior that stand close together are a single Interior Entrance. The interior itself is never drawn. A door into another World that is not an Overlay World, such as Blackreach, is an Interior Entrance named after that World; a door into an Overlay World, such as a city gate, is none.
 _Avoid_: Door, dungeon, interior
 
 **Region**:
 A Location that is a named area of the exterior spanning many Cells. It is shown by its name when the Map is zoomed far out, and as a colour tint over its Cells when the viewer switches that tint on in the legend.
+In Skyrim the Regions are the Holds; the plugins do not draw their borders, so their tint is approximate.
 _Avoid_: Zone, area, biome
 
 ### Transport
 
 **Carrier**:
-A character or creature that takes the player to other places for money: it has travel destinations in its plugin, or offers transport in a configured dialogue topic. Its transport mode comes from its class, set in `plugin-sets.toml`.
+A character or creature that takes the player to other places for money: it has travel destinations in its plugin, or offers transport in a configured dialogue topic. Its transport mode comes from its class, set in `games/morrowind.toml`.
 _Avoid_: Provider, NPC, service
 
 **Route**:

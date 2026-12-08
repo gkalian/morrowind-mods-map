@@ -3,6 +3,7 @@ import 'leaflet/dist/leaflet.css'
 import '@fontsource-variable/montserrat'
 import './style.css'
 import { createFooter } from './footer'
+import { chooseGame, gameAddress, GAMES, initialGame, rememberGame, storedGame } from './game'
 import { applyToDocument, lang, onLangChange, setLang, t } from './i18n'
 import { createIntervention, type Intervention } from './intervention'
 import { LabelLayer } from './labels'
@@ -89,7 +90,7 @@ function terrainLayer(manifest: Manifest, set: PluginSet, isCovered?: (x: number
     },
   }) as unknown as TerrainLayerClass
 
-  return new Layer(`data/${set.tiles}/{z}/{x}/{y}.webp?v=${manifest.build}`, {
+  return new Layer(`${manifest.root}${set.tiles}/{z}/{x}/{y}.webp?v=${manifest.build}`, {
     tileSize: 256,
     minNativeZoom: manifest.minZoom,
     maxNativeZoom: set.maxNativeZoom,
@@ -155,7 +156,10 @@ async function start(): Promise<void> {
   } catch {
     // Storage can be blocked; the panel starts open then.
   }
-  const manifest = await loadManifest()
+  const game = initialGame(location.search, storedGame()) ?? (await chooseGame())
+  rememberGame(game)
+  updateUrl((params) => params.set('game', game))
+  const manifest = await loadManifest(game)
   // Transport data loads together with the Locations, not after them.
   let transportFailed = false
   const transportLoading = loadTransport(manifest).catch((error: unknown) => {
@@ -410,6 +414,18 @@ async function start(): Promise<void> {
   })
   const top = document.createElement('div')
   top.className = 'panel-top'
+  // Another Game is another page: its Map shares nothing with this one.
+  const switcher = document.createElement('button')
+  switcher.type = 'button'
+  switcher.className = 'icon-btn game-switch'
+  const gameName = GAMES.find((candidate) => candidate.id === game)?.name ?? game
+  switcher.textContent = `${gameName} ▾`
+  switcher.addEventListener('click', async () => {
+    const next = await chooseGame(game)
+    if (next === game) return
+    rememberGame(next)
+    location.assign(gameAddress(next))
+  })
   const language = document.createElement('button')
   language.type = 'button'
   language.className = 'icon-btn language'
@@ -424,6 +440,8 @@ async function start(): Promise<void> {
     menu.setAttribute('aria-expanded', String(!hidden))
   })
   function labelButtons(): void {
+    switcher.title = t('switchGame')
+    switcher.setAttribute('aria-label', `${t('switchGame')}: ${gameName}`)
     language.textContent = lang().toUpperCase()
     language.title = t('language')
     language.setAttribute('aria-label', t('language'))
@@ -432,7 +450,7 @@ async function start(): Promise<void> {
     setFolded(panelFolded())
   }
   labelButtons()
-  top.append(createSearch(locations, (place) => select(place, true), hiddenTwin(manifest.sets, shown.sets, locations)), language, menu)
+  top.append(createSearch(locations, (place) => select(place, true), hiddenTwin(manifest.sets, shown.sets, locations)), switcher, language, menu)
   panel.append(top, legend.element)
   document.body.append(panel, fold, createFooter(manifest))
 

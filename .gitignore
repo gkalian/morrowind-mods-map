@@ -4,8 +4,8 @@
 # Unpacked mod files, not redistributable
 /.mods/
 
-# Build output
-/pipeline/target/
+# Build output: the Cargo workspace builds into target/ at the root
+/target/
 /web/node_modules/
 /web/dist/
 /web/coverage/
@@ -14,4 +14,7 @@
 /web/public/data/
 /docs/
 /deploy/
+
+# Server configs, kept on this machine only
+*.conf
  

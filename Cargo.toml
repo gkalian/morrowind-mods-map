@@ -1,0 +1,8 @@
+# The pipeline and the readers of the game files it is built on, all under crates/.
+[workspace]
+members = ["crates/pipeline", "crates/tes3", "crates/tes5"]
+resolver = "2"
+
+# Tests read whole plugins and draw tiles: unoptimised they take minutes.
+[profile.dev]
+opt-level = 2

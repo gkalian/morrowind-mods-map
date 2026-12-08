@@ -31,7 +31,7 @@ Disk space for everything, the game aside:
 | What | Size |
 |---|---|
 | Unpacked mods | 5.9 GB |
-| Map data, `web/public/data` | 1.0 GB |
+| Map data, `web/public/data/morrowind` | 1.0 GB |
 | Built site, `web/dist` (a second copy of the data) | 1.0 GB |
 | Rust and npm build files | 0.6 GB |
 | **Total** | **about 8.5 GB** |
@@ -40,7 +40,7 @@ Disk space for everything, the game aside:
 
 Copy `paths.example.toml` to `paths.local.toml` in the repository root and put your paths in it. `paths.local.toml` is not committed.
 
-Each mod path is the folder that holds the mod's `.esm` files and its `Textures` and `Meshes` folders. The plugin files that are read, and the mod versions shown on the map, are listed in `plugin-sets.toml`. To leave a mod out, delete its `[[set]]` block there and its id from `backdrop_for` of the Tamriel set; a plugin that is listed but not found stops the build.
+Each mod path is the folder that holds the mod's `.esm` files and its `Textures` and `Meshes` folders. The plugin files that are read, and the mod versions shown on the map, are listed in `games/morrowind.toml`. To leave a mod out, delete its `[[set]]` block there and its id from `backdrop_for` of the Tamriel set; a plugin that is listed but not found stops the build.
 
 A set with `replaces` is a Replacement Set, such as Chaos Heart: it is built as one world from the plugins and archives of the sets it names and then its own, and the Map shows it instead of every other set. Its `language = "ru"` says that its plugins name things in Russian; the Map then gives the English name of the game where there is one.
 
@@ -51,10 +51,10 @@ The Map can show its place names in Russian. They come from the Russian releases
 ### 2. Render the map data
 
 ```
-cargo run --release --manifest-path pipeline/Cargo.toml -- build
+cargo run --release -p esmap -- build
 ```
 
-A full build of all ten Plugin Sets takes about 12 minutes and writes 162,000 tiles. The first run also compiles the pipeline, a few minutes more. 
+It builds the Game named by `--game` (default `morrowind`, configured in `games/morrowind.toml`) into `web/public/data/morrowind/`, together with `thumbnail.webp`, the picture of its map on the start screen. A full build of all ten Plugin Sets takes about 12 minutes and writes 162,000 tiles. The first run also compiles the pipeline, a few minutes more. 
 
 | Plugin Set | Tiles |
 |---|---|
@@ -71,14 +71,14 @@ A full build of all ten Plugin Sets takes about 12 minutes and writes 162,000 ti
 
 To rebuild a part only:
 
-- `--only tr,pc` renders the named Plugin Sets and keeps the tiles of the rest. The ids are in `plugin-sets.toml`.
+- `--only tr,pc` renders the named Plugin Sets and keeps the tiles of the rest. The ids are in `games/morrowind.toml`.
 - `--locations-only` skips the tiles and rewrites the places, regions and doors only, with their Russian names.
 - `--area -3,-12,6,-5` renders the Cells inside west,south,east,north only, for trying things out.
 
 The build also writes the transport data from the same plugins. To update only the transport data, without rendering the terrain again, run:
 
 ```
-cargo run --release --manifest-path pipeline/Cargo.toml -- transport
+cargo run --release -p esmap -- transport
 ```
 
 #### Transport
@@ -92,7 +92,7 @@ Everything the transport layer shows is read from the plugins of the enabled Plu
 - **Transport in dialogue.** Answers in the configured dialogue topics that move the player, directly or through a script they start, such as the journey to Mournhold.
 - **Intervention markers** for Almsivi and Divine Intervention.
 
-The plugins do not say everything, so the `[transport]` table at the end of `plugin-sets.toml` adds:
+The plugins do not say everything, so the `[transport]` table at the end of `games/morrowind.toml` adds:
 
 - the transport mode of each carrier class, and of the few carriers whose class does not tell, such as the sky lanterns;
 - the items that make an activator a gate, such as the propylon indexes;
@@ -107,7 +107,7 @@ The route planner under Transport in the legend finds up to three ways between n
 
 The Intervention section shows the Almsivi and Divine Intervention markers of the enabled Plugin Sets. Choose a named location or a point on the Map to see where each would take the player, and switch on either kind of marker to draw it. The destination is found as OpenMW finds it from the exterior: the marker in the nearest square ring of Cells around the point, ties broken along the ring from its south-west corner. Starting inside an interior, blocked teleportation and changes made while playing can give a different result. Mournhold's markers are inside, so they are not on the Map.
 
-The size and the time depend on `cell_pixels` in `plugin-sets.toml`, the pixels per game Cell at the deepest zoom. It is 1024; doubling it to 2048 gives sharper textures up close at roughly four times the size and three times the time.
+The size and the time depend on `cell_pixels` in `games/morrowind.toml`, the pixels per game Cell at the deepest zoom. It is 1024; doubling it to 2048 gives sharper textures up close at roughly four times the size and three times the time.
 
 ### 3. Look at it
 

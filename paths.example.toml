@@ -20,7 +20,7 @@ russian_data_files = [
 ]
 
 # One data directory per mod: the folder that holds its plugin files and its Textures folder.
-# The names on the left are only labels. plugin-sets.toml lists the files that are looked for.
+# The names on the left are only labels. games/<game>.toml lists the files that are looked for.
 [mod_data_files]
 tamriel_data = 'D:\Mods\Tamriel_Data\00 Data Files'
 tamriel_rebuilt = 'D:\Mods\Tamriel Rebuilt\00 Core\Data Files'

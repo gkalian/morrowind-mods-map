@@ -9,6 +9,7 @@ export function pluginSet(id: string, extra: Partial<PluginSet> = {}): PluginSet
 
 export function manifest(sets: (string | PluginSet)[], extra: Partial<Manifest> = {}): Manifest {
   return {
+    root: 'data/morrowind/',
     build: 1,
     cellSize: 8192,
     minZoom: 2,

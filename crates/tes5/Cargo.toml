@@ -1,0 +1,15 @@
+[package]
+name = "tes5"
+version = "0.1.0"
+edition = "2021"
+description = "Reads the files of Skyrim Special Edition: plugins, strings, BSA archives, models and DDS textures"
+license = "MIT"
+
+[features]
+# Writers of the formats, for the tests of crates that read game files through this one.
+write = []
+
+[dependencies]
+bcdec_rs = "0.2.1"
+flate2 = "1.1.11"
+lz4_flex = "0.14.2"

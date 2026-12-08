@@ -6,14 +6,16 @@ afterEach(() => vi.unstubAllGlobals())
 
 describe('loadManifest', () => {
   it('always asks the server, as it names the build of the tiles', async () => {
-    const fetch = vi.fn(fakeFetch({ 'data/manifest.json': manifest(['morrowind']) }))
+    const { root: _root, ...written } = manifest(['morrowind'])
+    const fetch = vi.fn(fakeFetch({ 'data/skyrim/manifest.json': written }))
     vi.stubGlobal('fetch', fetch)
-    expect((await loadManifest()).sets[0].id).toBe('morrowind')
-    expect(fetch).toHaveBeenCalledWith('data/manifest.json', { cache: 'no-cache' })
+    const loaded = await loadManifest('skyrim')
+    expect([loaded.sets[0].id, loaded.root]).toEqual(['morrowind', 'data/skyrim/'])
+    expect(fetch).toHaveBeenCalledWith('data/skyrim/manifest.json', { cache: 'no-cache' })
   })
 
   it('tells to run the pipeline when there is no map data', async () => {
     vi.stubGlobal('fetch', fakeFetch({}))
-    await expect(loadManifest()).rejects.toThrow('Could not load the map data (404). Run the pipeline first.')
+    await expect(loadManifest('morrowind')).rejects.toThrow('Could not load the map data (404). Run the pipeline first.')
   })
 })

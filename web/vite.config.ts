@@ -2,6 +2,9 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { defineConfig, type Connect, type Plugin } from 'vite'
 
+/** Where tiles are, in the data folder of each Game: `/data/<game>/tiles/`. */
+const TILES_PATH = /\/data\/[^/]+\/tiles\//
+
 /**
  * Lets the browser keep map tiles. Their address carries the build they belong to, so a tile
  * never changes under the same address. A tile that is not there, such as one asked for while
@@ -13,7 +16,7 @@ function cacheTiles(): Plugin {
     (root: string): Connect.NextHandleFunction =>
     (request, response, next) => {
       const path = request.url?.split('?')[0]
-      const at = path?.indexOf('/data/tiles/') ?? -1
+      const at = path?.search(TILES_PATH) ?? -1
       if (path && at >= 0) {
         if (!existsSync(join(root, decodeURIComponent(path.slice(at))))) {
           response.statusCode = 404

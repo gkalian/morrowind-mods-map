@@ -1,6 +1,6 @@
 # Правила проекта
 
-Карта Morrowind и модов-материков, построенная из файлов игры: Rust-конвейер в `pipeline/` читает плагины и рисует тайлы, сайт в `web/` (Leaflet, TypeScript, Vite) их показывает. Термины — в [`CONTEXT.md`](CONTEXT.md), сборка и запуск — в [`README.md`](README.md).
+Карта Morrowind и модов-материков, построенная из файлов игры: Rust-конвейер в `crates/pipeline/` (пакет `esmap`) читает плагины и рисует тайлы, файлы игр читают крейты `crates/tes3/` (пакет `esmap-tes3`, Morrowind, поверх библиотеки `tes3`) и `crates/tes5/` (Skyrim SE), сайт в `web/` (Leaflet, TypeScript, Vite) их показывает. Термины — в [`CONTEXT.md`](CONTEXT.md), сборка и запуск — в [`README.md`](README.md).
 
 ## Общение
 
@@ -20,7 +20,7 @@
 - Значения со смыслом — именованные константы.
 - Каждая ошибка либо обработана с контекстом (какой файл, какая запись), либо проброшена дальше. В конвейере — `anyhow` с `with_context`.
 - TypeScript строгий; `unknown` вместо `any`, приведение типа (`as`) с комментарием, зачем оно.
-- Знания об игре и модах берутся из плагинов. Чего в плагинах нет, то задаётся в `plugin-sets.toml`, а не в коде: имена NPC, id модов и координаты в коде не пишутся (ADR 0003).
+- Знания об игре и модах берутся из плагинов. Чего в плагинах нет, то задаётся в конфиге игры `games/<игра>.toml`, а не в коде: имена NPC, id модов и координаты в коде не пишутся (ADR 0003).
 
 ## Когда работа закончена
 
@@ -40,13 +40,13 @@
 ### Проверка
 
 ```bash
-cargo test --manifest-path pipeline/Cargo.toml
+cargo test --workspace
 cd web && npx tsc --noEmit && npm test
 ```
 
 Те же проверки запускает GitHub Actions на каждый PR и на пуш в `main` (`.github/workflows/checks.yml`), вместе с покрытием: таблица — в сводке прогона, полный отчёт — в его артефактах. Сборки карты там нет, потому что нужны игра и моды. Новая проверка добавляется и сюда, и в workflow.
 
-Покрытие локально: `cd pipeline && cargo coverage --html --open` (один раз нужны `cargo install cargo-llvm-cov` и `rustup component add llvm-tools-preview`) и `cd web && npm run coverage` (отчёт — `web/coverage/index.html`).
+Покрытие локально: `cargo coverage --html --open` из корня (один раз нужны `cargo install cargo-llvm-cov` и `rustup component add llvm-tools-preview`) и `cd web && npm run coverage` (отчёт — `web/coverage/index.html`).
 
 `npm run build` долгий (Vite копирует в `web/dist` около гигабайта тайлов, минут семь): он нужен после правок `vite.config.ts`, зависимостей и путей к файлам.
 
@@ -54,11 +54,11 @@ cd web && npx tsc --noEmit && npm test
 
 ### Данные и конфиг
 
-- `plugin-sets.toml` — Plugin Sets в порядке загрузки и таблица `[transport]` (классы перевозчиков, темы диалогов, ворота, якоря).
+- `games/<игра>.toml` (`morrowind.toml`, позже `skyrim.toml`) — Plugin Sets в порядке загрузки и таблица `[transport]` (классы перевозчиков, темы диалогов, ворота, якоря).
 - `paths.local.toml` — пути к игре и модам на этой машине, не коммитится. Моды распакованы в `.mods/`, русские релизы — в `.mods/ru/`.
-- `web/public/data` — результат конвейера, в git не хранится (ADR 0002). Без него сайт не откроется.
+- `web/public/data/<игра>/` — результат конвейера (`--game`, по умолчанию `morrowind`), в git не хранится (ADR 0002). Без него сайт не откроется.
 - `docs/` (ADR и `deviations.md`) — в `.gitignore`: правится локально, в коммит не попадает.
-- Проверить правила транспорта на настоящих данных: `cargo run --release --manifest-path pipeline/Cargo.toml -- transport-audit --out <файл>`.
+- Проверить правила транспорта на настоящих данных: `cargo run --release -p esmap -- transport-audit --out <файл>`.
 
 ### Локализация
 
@@ -73,7 +73,7 @@ cd web && npx tsc --noEmit && npm test
 ### Тесты
 
 - Только на синтетических данных: тесты идут на GitHub, где нет ни игры, ни модов.
-- Rust — тесты модуля в `pipeline/src/tests/<модуль>.rs`, подключённые из модуля через `#[path]`. Плагины, текстуры, модели, архивы и целую тестовую игру с `plugin-sets.toml` и `paths.local.toml` собирает `pipeline/src/fixtures.rs`; сквозные тесты запускают на ней `build`, `transport` и `transport-audit`.
+- Rust — тесты модуля в `<крейт>/src/tests/<модуль>.rs`, подключённые из модуля через `#[path]`. Файлы игр для тестов пишут `crates/tes3/src/write.rs` и `crates/tes5/src/write.rs` (другим крейтам — фича `write`). Целую тестовую игру с `games/morrowind.toml` и `paths.local.toml` собирает `crates/pipeline/src/fixtures.rs`; сквозные тесты запускают на ней `build`, `transport` и `transport-audit`.
 - Сайт — vitest, тест рядом с кодом (`foo.test.ts`), среда happy-dom (`web/vitest.config.ts`). Тестовые данные и карта Leaflet нужного размера — в `web/src/test-helpers.ts`. Раскладки в happy-dom нет: размеры элементов, которые код меряет, тест задаёт сам (`getBoundingClientRect`, `clientWidth`); холста тоже нет — `getContext` подменяется.
 
 ### Локальный запуск

@@ -6,7 +6,7 @@ const morrowind = pluginSet('morrowind', { name: 'Morrowind', locked: true, defa
 const tr = pluginSet('tr', { name: 'Tamriel Rebuilt', locations: 'locations/tr.json', land: [2, 0, 3, 0], bounds: [2, 0, 3, 0] })
 const tamriel = pluginSet('tamriel', { name: 'Tamriel', backdropFor: ['tr'], land: [4, 0], bounds: [4, 0, 4, 0] })
 const files = {
-  'data/manifest.json': manifest([morrowind, tr, tamriel], { transport: 'transport/index.json' }),
+  'data/morrowind/manifest.json': manifest([morrowind, tr, tamriel], { transport: 'transport/index.json' }),
   'locations/morrowind.json': {
     settlements: [{ name: 'Balmora', ru: 'Балмора', x: 0.5, y: 0.5, cells: [[0, 0]] }],
     entrances: [{ name: 'Balmora, Temple', x: 0.6, y: 0.4 }],
@@ -35,8 +35,10 @@ afterEach(() => {
   document.body.replaceChildren()
 })
 
-async function boot(url = '/', answers: Record<string, unknown> = files) {
+/** Starts the page as a visitor who chose Morrowind before, unless `stored` says otherwise. */
+async function boot(url = '/', answers: Record<string, unknown> = files, stored: string | null = 'morrowind') {
   history.replaceState(null, '', url)
+  if (stored) localStorage.setItem('game', stored)
   document.body.innerHTML = '<div id="map"></div><div id="cursor"></div>'
   const container = document.getElementById('map')!
   Object.defineProperty(container, 'clientWidth', { value: 1200 })
@@ -45,7 +47,7 @@ async function boot(url = '/', answers: Record<string, unknown> = files) {
   vi.resetModules()
   await import('./main')
   await vi.waitFor(() => {
-    if (!document.querySelector('.panel') && !document.body.textContent?.includes('Could not')) throw new Error('not started yet')
+    if (!document.querySelector('.panel, .start') && !document.body.textContent?.includes('Could not')) throw new Error('not started yet')
   })
   const params = () => new URLSearchParams(window.location.search)
   const tick = (label: string) => {
@@ -58,6 +60,40 @@ async function boot(url = '/', answers: Record<string, unknown> = files) {
 }
 
 describe('the page', () => {
+  it('asks a new visitor to choose a Game, then opens it and remembers it', async () => {
+    const { params } = await boot('/', files, null)
+    expect(document.querySelector('.panel')).toBeNull()
+    expect(document.querySelector('.start h1')!.textContent).toBe('Choose a game')
+    const cards = [...document.querySelectorAll<HTMLButtonElement>('.game-card')]
+    expect(cards.map((card) => [card.querySelector('.game-card__name')!.textContent, card.disabled])).toEqual([['Morrowind', false], ['Skyrim', true]])
+    expect(cards[0].querySelector('img')!.getAttribute('src')).toBe('data/morrowind/thumbnail.webp')
+    expect(document.querySelector('.start__close'), 'nothing to go back to yet').toBeNull()
+    cards[0].click()
+    await vi.waitFor(() => expect(document.querySelector('.panel')).not.toBeNull())
+    expect(document.querySelector('.start')).toBeNull()
+    expect([params().get('game'), localStorage.getItem('game')]).toEqual(['morrowind', 'morrowind'])
+  })
+
+  it('opens an older link to a place on Morrowind without asking', async () => {
+    // With a view in the link the page does not fly to the place, so no flight outlives the test.
+    const { params } = await boot('/?x=4096&y=4096&z=7&loc=morrowind:s:0,0:Balmora', files, null)
+    expect(document.querySelector('.start')).toBeNull()
+    expect(params().get('game')).toBe('morrowind')
+  })
+
+  it('offers the other Games from the panel and goes back on Escape', async () => {
+    await boot()
+    const switcher = document.querySelector<HTMLButtonElement>('.panel .game-switch')!
+    expect([switcher.textContent, switcher.getAttribute('aria-label')]).toEqual(['Morrowind ▾', 'Switch game: Morrowind'])
+    switcher.click()
+    expect(document.querySelector('.game-card[aria-current="true"] .game-card__name')!.textContent).toBe('Morrowind')
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    expect(document.querySelector('.start')).toBeNull()
+    switcher.click()
+    document.querySelector<HTMLButtonElement>('.start__close')!.click()
+    expect(document.querySelector('.start')).toBeNull()
+  })
+
   it('shows the panel, the legend and the footer, and keeps the view in the address once it moves', async () => {
     const { params } = await boot()
     expect(document.querySelector('.panel .search input')).not.toBeNull()

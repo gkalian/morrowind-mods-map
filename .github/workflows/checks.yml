@@ -19,11 +19,8 @@ concurrency:
 
 jobs:
   pipeline:
-    name: Pipeline tests
+    name: Pipeline and tes5 tests
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: pipeline
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -31,15 +28,13 @@ jobs:
           components: llvm-tools-preview
       - uses: taiki-e/install-action@cargo-llvm-cov
       - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: pipeline
-      # The tests, also over plugin-sets.toml, the file the build reads; `coverage` is an alias
-      # in pipeline/.cargo/config.toml that leaves the tests themselves out of the report.
+      # The tests of the Cargo workspace, also over games/morrowind.toml, the file the build reads;
+      # `coverage` is an alias in .cargo/config.toml that leaves the tests themselves out of the report.
       - run: cargo coverage --html
       - name: Coverage summary
         run: |
           {
-            echo '### Pipeline coverage'
+            echo '### Pipeline and tes5 coverage'
             echo '```'
             cargo coverage report --summary-only
             echo '```'
@@ -47,7 +42,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: pipeline-coverage
-          path: pipeline/target/llvm-cov/html
+          path: target/llvm-cov/html
 
   web:
     name: Site type check and tests

@@ -70,7 +70,7 @@ function locationId(set: PluginSet, kind: Kind, name: string, x: number, y: numb
 export async function loadLocations(manifest: Manifest): Promise<MapLocations> {
   const files = await Promise.all(
     manifest.sets.filter((set) => set.locations).map(async (set) => {
-      const response = await fetch(`data/${set.locations}`)
+      const response = await fetch(`${manifest.root}${set.locations}`)
       if (!response.ok) throw new Error(`Could not load the locations of ${set.name} (${response.status}).`)
       return { set, file: (await response.json()) as LocationsFile }
     }),

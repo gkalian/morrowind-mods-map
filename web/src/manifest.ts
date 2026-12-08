@@ -1,5 +1,9 @@
-/** What the pipeline writes to `data/manifest.json`. */
+import { gameRoot, type GameId } from './game'
+
+/** What the pipeline writes to `data/<game>/manifest.json`, with the folder it was read from. */
 export interface Manifest {
+  /** Folder of the Game's data, relative to the page; set by the site, not the pipeline. */
+  root: string
   /** Changes with every build of the map data. */
   build: number
   /** Side of a Cell in game units. */
@@ -28,11 +32,11 @@ export interface PluginSet {
    * alone, in place of every other set, the locked ones included.
    */
   replaces?: string[]
-  /** Tile folder, relative to `data/`. */
+  /** Tile folder, relative to the Game's folder. */
   tiles: string
   /** Deepest zoom level this set has tiles for. */
   maxNativeZoom: number
-  /** Locations file, relative to `data/`. */
+  /** Locations file, relative to the Game's folder. */
   locations?: string
   cells: number
   /** Cell grid extent, inclusive: west, south, east, north. */
@@ -41,11 +45,14 @@ export interface PluginSet {
   land: number[]
 }
 
-export async function loadManifest(): Promise<Manifest> {
+/** Loads the manifest of a Game. */
+export async function loadManifest(game: GameId): Promise<Manifest> {
+  const root = gameRoot(game)
   // The manifest names the build the tiles belong to, so it alone is never taken from the cache.
-  const response = await fetch('data/manifest.json', { cache: 'no-cache' })
+  const response = await fetch(`${root}manifest.json`, { cache: 'no-cache' })
   if (!response.ok) {
     throw new Error(`Could not load the map data (${response.status}). Run the pipeline first.`)
   }
-  return response.json()
+  // The file is the pipeline's own output; the site adds only where it came from.
+  return { ...((await response.json()) as Omit<Manifest, 'root'>), root }
 }

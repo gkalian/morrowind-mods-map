@@ -1,0 +1,23 @@
+[package]
+name = "esmap"
+version = "0.1.0"
+edition = "2021"
+description = "Builds map tiles and location data from Morrowind plugin files"
+license = "MIT"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+encoding_rs = "0.8"
+image = { version = "0.25", default-features = false, features = ["dds", "tga", "bmp", "png"] }
+webp = { version = "0.3", default-features = false }
+rayon = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.9"
+
+# Morrowind's files, through crates/tes3; `tes3::esp` and the like are the library it is built on.
+tes3 = { package = "esmap-tes3", path = "../tes3" }
+
+[dev-dependencies]
+tes3 = { package = "esmap-tes3", path = "../tes3", features = ["write"] }
