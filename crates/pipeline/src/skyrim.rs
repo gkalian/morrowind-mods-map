@@ -65,7 +65,9 @@ impl Assets {
     pub fn read(&self, relative: &str) -> Option<Vec<u8>> {
         let relative = relative.replace('/', "\\").to_ascii_lowercase();
         for dir in &self.dirs {
-            if let Ok(bytes) = fs::read(dir.join(&relative)) {
+            // Joined part by part: a backslash separates nothing outside Windows.
+            let path = relative.split('\\').fold(dir.clone(), |path, part| path.join(part));
+            if let Ok(bytes) = fs::read(path) {
                 return Some(bytes);
             }
         }
