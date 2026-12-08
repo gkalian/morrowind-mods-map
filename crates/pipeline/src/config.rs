@@ -46,6 +46,9 @@ pub struct MarkersConfig {
     /// Creation Club content replaces: doors into them are no Interior Entrances.
     #[serde(default)]
     pub ignored_interiors: Vec<String>,
+    /// The marker types of the hold capitals: a Hold's name stands at its capital.
+    #[serde(default)]
+    pub capitals: Vec<u16>,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize)]

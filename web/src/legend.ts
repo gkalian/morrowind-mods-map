@@ -147,6 +147,13 @@ export function createLegend(
     show.append(option.row)
     syncs.push(option.sync)
   }
+  // Skyrim's plugins do not draw the borders of the Holds.
+  if (locations.some((location) => location.approximate)) {
+    const note = document.createElement('p')
+    note.className = 'legend-note'
+    note.textContent = t('regionBordersApproximate')
+    show.append(note)
+  }
   display.append(show)
   element.append(display)
   if (transportData) element.append(createTransportControls(shown.transport, onChange, sets, transportData, routePlanner))

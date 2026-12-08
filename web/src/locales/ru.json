@@ -61,6 +61,7 @@
   "showEntrances": "Входы в помещения",
   "showRegionNames": "Названия регионов",
   "showRegionColours": "Цвета регионов",
+  "regionBordersApproximate": "Границы регионов примерные",
   "showCellGrid": "Сетка ячеек",
   "alwaysShown": "{set} показывается всегда",
   "showSet": "Показать {set}",

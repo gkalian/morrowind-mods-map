@@ -61,6 +61,7 @@
   "showEntrances": "Interior entrances",
   "showRegionNames": "Region names",
   "showRegionColours": "Region colours",
+  "regionBordersApproximate": "Region borders are approximate",
   "showCellGrid": "Cell grid",
   "alwaysShown": "{set} is always shown",
   "showSet": "Show {set}",

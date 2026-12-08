@@ -104,6 +104,9 @@ pub struct RegionArea {
     /// that Region, and the name is not shown a second time.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub continues: bool,
+    /// Set when the plugins do not draw the borders and the pipeline guessed them.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub approximate: bool,
 }
 
 /// Collects Locations from plugins as they load. What a Plugin Set adds or changes belongs to
@@ -256,6 +259,7 @@ impl Collector {
                 x,
                 y,
                 cells,
+                approximate: false,
             });
             set_region_names.push(name);
         }
@@ -304,7 +308,7 @@ pub fn round(value: f32) -> f32 {
 }
 
 /// Middle of a group of Cells, in Cells.
-fn middle(cells: &[Grid]) -> (f32, f32) {
+pub(crate) fn middle(cells: &[Grid]) -> (f32, f32) {
     let count = cells.len().max(1) as f32;
     let x = cells.iter().map(|g| g.0 as f32 + 0.5).sum::<f32>() / count;
     let y = cells.iter().map(|g| g.1 as f32 + 0.5).sum::<f32>() / count;
@@ -312,7 +316,7 @@ fn middle(cells: &[Grid]) -> (f32, f32) {
 }
 
 /// Splits Cells into groups of neighbours. Diagonal neighbours count when `diagonal` is set.
-fn connected_parts(cells: &[Grid], diagonal: bool) -> Vec<Vec<Grid>> {
+pub(crate) fn connected_parts(cells: &[Grid], diagonal: bool) -> Vec<Vec<Grid>> {
     let mut left: HashSet<Grid> = cells.iter().copied().collect();
     let mut sorted = cells.to_vec();
     sorted.sort_unstable();

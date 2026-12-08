@@ -270,3 +270,37 @@ fn doors_lead_into_interiors_and_other_worlds_but_not_into_overlay_worlds() {
     doors.sort_by(|a, b| a.0.cmp(b.0));
     assert_eq!(doors, vec![("Blackreach", Some("Черный Предел"), 0.3), ("Dragonsreach", Some("Драконий Предел"), 0.1)]);
 }
+
+fn location(id: u32, editor_id: &str, name: &str, extra: &[Vec<u8>]) -> Vec<u8> {
+    let mut fields = vec![text(b"EDID", editor_id), text(b"FULL", name)];
+    fields.extend_from_slice(extra);
+    record(b"LCTN", 0, id, &fields)
+}
+
+#[test]
+fn holds_are_the_locations_with_the_hold_keyword_with_the_places_whose_location_chain_reaches_them() {
+    let dir = TempDir::new();
+    let at = |x: f32| [x * CELL_SIZE, 0.0, 0.0];
+    let tamriel = world(TAMRIEL, "Tamriel", None, &[
+        cell(0x30, (3, 0), &[], &[placed(0x420, 0, at(3.25), &[])]),
+        cell(0x31, (5, 0), &[field(b"XLCN", &0x912u32.to_le_bytes())], &[]),
+        cell(0x32, (7, 0), &[field(b"XLCN", &0x920u32.to_le_bytes())], &[]),
+    ]);
+    let groups = [
+        group(*b"KYWD", 0, &[record(b"KYWD", 0, 0x900, &[text(b"EDID", "LocTypeHold")])]),
+        group(*b"LCTN", 0, &[
+            location(0x910, "WhiterunHoldLocation", "Whiterun Hold", &[field(b"KWDA", &0x900u32.to_le_bytes())]),
+            location(0x911, "WhiterunLocation", "Whiterun", &[field(b"PNAM", &0x910u32.to_le_bytes()), field(b"MNAM", &0x420u32.to_le_bytes())]),
+            location(0x912, "BarrowLocation", "Barrow", &[field(b"PNAM", &0x911u32.to_le_bytes())]),
+            // Outside every Hold, and a Hold with no place in the World.
+            location(0x920, "SovngardeLocation", "Sovngarde", &[]),
+            location(0x930, "EmptyHoldLocation", "Empty Hold", &[field(b"KWDA", &0x900u32.to_le_bytes())]),
+        ]),
+        group(*b"WRLD", 0, &[tamriel]),
+    ];
+    let path = dir.join("holds.esm");
+    fs::write(&path, plugin(0, &[], &groups)).unwrap();
+    let loaded = load_from(&dir, &[path]);
+
+    assert_eq!(loaded.holds, vec![Hold { editor_id: "WhiterunHoldLocation".into(), names: Names { en: "Whiterun Hold".into(), ru: None }, seeds: vec![[3.25, 0.0], [5.5, 0.5]] }]);
+}

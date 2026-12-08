@@ -41,7 +41,7 @@ describe('loadLocations', () => {
     expect(all[0].set.name).toBe('Morrowind')
   })
 
-  it('loads the Landmarks of Skyrim, and the icons of its map markers from the data folder', async () => {
+  it('loads the Landmarks of Skyrim, the icons of its map markers from the data folder, and its Holds', async () => {
     const skyrim = manifest([pluginSet('skyrim', { locations: 'locations/skyrim.json' })])
     vi.stubGlobal(
       'fetch',
@@ -53,16 +53,18 @@ describe('loadLocations', () => {
             { name: 'Odd Place', x: 0, y: 0 },
           ],
           entrances: [],
-          regions: [],
+          regions: [{ id: 'WhiterunHoldLocation', name: 'Whiterun Hold', color: '#aabbcc', x: 3.5, y: -1.2, cells: [[3, -2]], approximate: true }],
           renamed: [],
         },
       }),
     )
-    const { all } = await loadLocations(skyrim)
+    const { all, regionAreas } = await loadLocations(skyrim)
+    expect(regionAreas[0].approximate).toBe(true)
     expect(all.map((item) => [item.id, item.kind, item.icon])).toEqual([
       ['skyrim:s:3,-2:Whiterun', 'settlement', `${skyrim.root}icons/whiteruncapitol.svg`],
       ['skyrim:l:1,2:Bleak Falls Barrow', 'landmark', `${skyrim.root}icons/nordicruin.svg`],
       ['skyrim:l:0,0:Odd Place', 'landmark', undefined],
+      ['skyrim:r:3,-2:Whiterun Hold', 'region', undefined],
     ])
     expect(all[1].ru).toBe('Ветреный пик')
   })

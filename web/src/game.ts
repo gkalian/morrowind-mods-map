@@ -11,7 +11,7 @@ export interface Game {
 
 export const GAMES: Game[] = [
   { id: 'morrowind', name: 'Morrowind', ready: true },
-  { id: 'skyrim', name: 'Skyrim', ready: false },
+  { id: 'skyrim', name: 'Skyrim', ready: true },
 ]
 
 /** Where the Game chosen last time is remembered. */

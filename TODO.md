@@ -3,7 +3,7 @@
 ## Skyrim (ADR 0005)
 
 - [x] Start screen with Game cards (thumbnail from the Base Set's tiles), Game selector in the panel header, `?game=` and `localStorage` (`game`); old links with Morrowind parameters open Morrowind.
-- [ ] Skyrim's card is marked "Coming soon" (`ready: false` in `web/src/game.ts`): set it to `true` once its data is built.
+- [x] Skyrim's card is ready to pick (`ready: true` in `web/src/game.ts`).
 - [x] Data in `data/<game>/` (`--game`, default `morrowind`); `plugin-sets.toml` → `games/morrowind.toml`.
 - [x] Local data rebuilt into `web/public/data/morrowind/`.
 - [x] Tile caching follows the new path `/data/<game>/tiles/` in `web/vite.config.ts` (`cacheTiles`) and `deploy/nginx.conf`.
@@ -21,9 +21,11 @@
 - [ ] An Interior Entrance with the name of a Landmark next to it (Pelagia Farm) repeats that name on the Map; maybe leave such entrances out.
 - [ ] Skyrim Locations that a later Plugin Set removes (`renamed`, `cleared`) are not worked out yet: only the Base Set exists.
 - [ ] Solstheim and the Dawnguard Worlds have markers too: they wait for the World selector (Later).
-- [ ] Holds as Regions with approximate tint; legend note that borders are approximate.
+- [x] Holds as Regions with approximate tint (each dry Cell goes to the Hold of the nearest Cell with a location, or location centre, whose chain reaches a Hold); the name stands at the capital marker (`capitals` in `skyrim.toml`); the legend says the borders are approximate.
+- [ ] Hold tint leaves small islands of one Hold inside another, where a single Cell names a location of a neighbouring Hold; the Cells beyond Skyrim's border (Cyrodiil, Morrowind, High Rock) go to the nearest Hold too. Maybe smooth the areas or cut them at the border mountains.
+- [ ] Hold colours are a fixed palette in `skyrim/locations.rs`, given in the order of editor IDs; a mod that adds a Hold shifts them.
 - [x] English and Russian names from the strings files in `Skyrim - Interface.bsa`; a name only the Russian strings have is the English one too.
-- [ ] Hide transport, route planner and Intervention Markers on the Skyrim Map.
+- [x] Hide transport, route planner and Intervention Markers on the Skyrim Map: its manifest has `transport: null`.
 
 ## Later
 

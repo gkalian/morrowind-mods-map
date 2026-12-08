@@ -98,6 +98,14 @@ describe('the legend', () => {
     expect(shown.kinds.landmark).toBe(false)
   })
 
+  it('says the Region borders are approximate only where the pipeline guessed them', () => {
+    expect(open().element.querySelector('.legend-note')).toBeNull()
+    const shown: Shown = { sets: new Set(['morrowind']), kinds: { settlement: true, landmark: true, entrance: true, region: true }, regionColours: false, cellGrid: false, transport: new Set() }
+    const holds = [...places, location('region', 'Whiterun Hold', 0, 0, { set: morrowind, approximate: true })]
+    const { element } = createLegend([morrowind], holds, shown, vi.fn(), vi.fn(), null, false)
+    expect(element.querySelector('.legend-note')?.textContent).toBe('Region borders are approximate')
+  })
+
   it('adds the transport filters, the intervention block and a notice when transport failed', () => {
     const intervention = document.createElement('details')
     intervention.className = 'intervention-options'

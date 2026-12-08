@@ -16,10 +16,14 @@ describe('initialGame', () => {
     }
   })
 
-  it('passes over a Game that is not there or not ready yet', () => {
-    expect(initialGame('?game=skyrim', null)).toBeNull()
+  it('opens Skyrim from the link or from the last choice', () => {
+    expect(initialGame('?game=skyrim', null)).toBe('skyrim')
+    expect(initialGame('', 'skyrim')).toBe('skyrim')
+  })
+
+  it('passes over a Game that is not there', () => {
     expect(initialGame('?game=oblivion', 'morrowind')).toBe('morrowind')
-    expect(initialGame('', 'skyrim')).toBeNull()
+    expect(initialGame('', 'oblivion')).toBeNull()
   })
 })
 

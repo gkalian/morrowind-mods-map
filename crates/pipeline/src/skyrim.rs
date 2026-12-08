@@ -38,6 +38,9 @@ const INITIALLY_DISABLED: u32 = 0x800;
 /// A water height of a Cell beyond this is a placeholder for "the World's own".
 const NO_WATER_HEIGHT: f32 = 1.0e6;
 
+/// The keyword of the location records that are Holds.
+const HOLD_KEYWORD: &str = "LocTypeHold";
+
 /// Records of the kinds that can be placed in a World and have a model of their own.
 const PLACEABLE: [Tag; 10] = [*b"STAT", *b"MSTT", *b"TREE", *b"FLOR", *b"FURN", *b"DOOR", *b"ACTI", *b"CONT", *b"LIGH", *b"SCOL"];
 
@@ -144,6 +147,21 @@ impl Land {
         cells.sort_unstable();
         cells
     }
+
+    /// The Cells where some land rises above the water.
+    pub fn dry_cells(&self) -> Vec<Grid> {
+        let mut cells: Vec<Grid> = self
+            .cells
+            .iter()
+            .filter(|(grid, cell)| {
+                let water = self.water.get(grid).copied().or(self.world_water).unwrap_or(f32::MIN);
+                cell.heights.iter().flatten().any(|&height| height > water)
+            })
+            .map(|(grid, _)| *grid)
+            .collect();
+        cells.sort_unstable();
+        cells
+    }
 }
 
 impl Ground for Land {
@@ -211,6 +229,28 @@ pub struct Loaded {
     pub markers: Vec<Marker>,
     /// The doors of the World and its Overlay Worlds into interiors and other Worlds.
     pub doors: Vec<Door>,
+    /// The Holds, with the places in the World known to lie in each.
+    pub holds: Vec<Hold>,
+}
+
+/// A Hold: a location record with the `LocTypeHold` keyword.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Hold {
+    pub editor_id: String,
+    pub names: Names,
+    /// Places in the World and its Overlay Worlds that belong to the Hold, in Cells: the middle
+    /// of each Cell that names one of its locations, and the centre marker of each of them.
+    pub seeds: Vec<[f32; 2]>,
+}
+
+/// What the Map needs of a location record (LCTN).
+struct GameLocation {
+    editor_id: String,
+    names: Option<Names>,
+    parent: Option<GlobalId>,
+    /// The reference that marks its centre.
+    centre: Option<GlobalId>,
+    keywords: Vec<GlobalId>,
 }
 
 /// A name as players see it: in English and, where the game has one, in Russian.
@@ -293,6 +333,8 @@ type GlobalId = u32;
 struct CellInfo {
     grid: Grid,
     overlay: bool,
+    /// The location record the Cell names.
+    location: Option<GlobalId>,
 }
 
 /// Collects the records of the plugins, later plugins overriding earlier ones.
@@ -328,6 +370,9 @@ struct Reader {
     /// The references of the wanted Worlds that are enabled with another: the other, and
     /// whether they are enabled when it is disabled.
     parents: HashMap<GlobalId, (GlobalId, bool)>,
+    /// The keywords that mark a location record as a Hold.
+    hold_keywords: HashSet<GlobalId>,
+    locations: HashMap<GlobalId, GameLocation>,
 }
 
 impl Reader {
@@ -349,7 +394,7 @@ impl Reader {
         // A localized plugin keeps the names it gives in strings files of its own.
         let strings = if localized { PluginStrings::load(&name, assets) } else { PluginStrings::default() };
         self.files.push(name);
-        let mut kinds: Vec<Tag> = vec![*b"WRLD", *b"CELL", *b"LTEX", *b"TXST"];
+        let mut kinds: Vec<Tag> = vec![*b"WRLD", *b"CELL", *b"LTEX", *b"TXST", *b"KYWD", *b"LCTN"];
         kinds.extend(PLACEABLE);
         for located in plugin.records_of(&kinds) {
             let located = located.map_err(|error| anyhow!("{}: {error}", path.display()))?;
@@ -392,7 +437,8 @@ impl Reader {
                     }
                     let Some(overlay) = in_world else { continue };
                     let Some(grid) = cell_grid(&fields) else { continue };
-                    self.cells.insert(id, CellInfo { grid, overlay });
+                    let location = fields.form_id(b"XLCN").and_then(|location| self.global(header, own, location));
+                    self.cells.insert(id, CellInfo { grid, overlay, location });
                     let height = fields.get(b"XCLW").and_then(|data| data.get(..4)).map(|data| f32::from_le_bytes(data.try_into().unwrap()));
                     match height {
                         Some(height) if !overlay && height.abs() < NO_WATER_HEIGHT => {
@@ -403,7 +449,7 @@ impl Reader {
                 }
                 b"LAND" => {
                     let Some(cell) = located.cell.and_then(|cell| self.global(header, own, cell)) else { continue };
-                    let Some(&CellInfo { grid, overlay }) = self.cells.get(&cell) else { continue };
+                    let Some(&CellInfo { grid, overlay, .. }) = self.cells.get(&cell) else { continue };
                     let land = if record.flags & DELETED != 0 {
                         None
                     } else {
@@ -478,6 +524,33 @@ impl Reader {
                     let Some(base) = self.global(header, own, reference.base) else { continue };
                     self.references.insert(id, (base, reference));
                 }
+                b"KYWD" => {
+                    if fields.editor_id().is_some_and(|name| name.eq_ignore_ascii_case(HOLD_KEYWORD)) {
+                        self.hold_keywords.insert(id);
+                    }
+                }
+                b"LCTN" => {
+                    if record.flags & DELETED != 0 {
+                        self.locations.remove(&id);
+                        continue;
+                    }
+                    let keywords = fields
+                        .get(b"KWDA")
+                        .unwrap_or_default()
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .filter_map(|bytes| self.global(header, own, FormId(u32::from_le_bytes(*bytes))))
+                        .collect();
+                    let location = GameLocation {
+                        editor_id: fields.editor_id().unwrap_or_default(),
+                        names: fields.text(b"FULL", localized).and_then(|text| strings.names(text)),
+                        parent: fields.form_id(b"PNAM").and_then(|parent| self.global(header, own, parent)),
+                        centre: fields.form_id(b"MNAM").and_then(|centre| self.global(header, own, centre)),
+                        keywords,
+                    };
+                    self.locations.insert(id, location);
+                }
                 kind if PLACEABLE.contains(kind) => match records::model(&fields) {
                     Some(model) => {
                         self.models.insert(id, model.replace('/', "\\").to_ascii_lowercase());
@@ -494,6 +567,7 @@ impl Reader {
 
     fn finish(self, assets: &Assets, texture_pixels: u32) -> Loaded {
         let doors = self.doors();
+        let holds = self.holds();
         let markers = self.markers.iter().filter(|(id, _)| self.shown(**id)).map(|(_, marker)| marker.clone()).collect();
         let Reader { main_land, overlay_land, landscape_textures, texture_sets, models, references, water, world_water, .. } = self;
         // The colour texture of each landscape texture used, by its file.
@@ -560,7 +634,7 @@ impl Reader {
         // The order of a hash map changes from run to run; the tiles should not.
         placements.sort_by(|a, b| a.position.partial_cmp(&b.position).unwrap_or(std::cmp::Ordering::Equal).then_with(|| a.mesh.cmp(&b.mesh)));
 
-        Loaded { land: Land { cells, textures, water, world_water, missing_textures }, placements, markers, doors }
+        Loaded { land: Land { cells, textures, water, world_water, missing_textures }, placements, markers, doors, holds }
     }
 
     /// Whether a reference of the wanted Worlds is there when the game starts, as far as the
@@ -570,6 +644,45 @@ impl Reader {
             Some(&(parent, opposite)) => self.disabled.contains(&parent) == opposite,
             None => true,
         }
+    }
+
+    /// The Hold a location lies in, through its parents; itself if it is one.
+    fn hold_of(&self, mut location: GlobalId) -> Option<GlobalId> {
+        // Parents can loop in a broken plugin.
+        for _ in 0..32 {
+            let record = self.locations.get(&location)?;
+            if record.keywords.iter().any(|keyword| self.hold_keywords.contains(keyword)) {
+                return Some(location);
+            }
+            location = record.parent?;
+        }
+        None
+    }
+
+    /// The named Holds that have at least one place in the wanted Worlds, by editor ID.
+    fn holds(&self) -> Vec<Hold> {
+        let mut seeds: HashMap<GlobalId, Vec<[f32; 2]>> = HashMap::new();
+        for cell in self.cells.values() {
+            if let Some(hold) = cell.location.and_then(|location| self.hold_of(location)) {
+                seeds.entry(hold).or_default().push([cell.grid.0 as f32 + 0.5, cell.grid.1 as f32 + 0.5]);
+            }
+        }
+        for (&id, location) in &self.locations {
+            let Some((_, centre)) = location.centre.and_then(|centre| self.references.get(&centre)) else { continue };
+            if let Some(hold) = self.hold_of(id) {
+                seeds.entry(hold).or_default().push([centre.position[0] / CELL_SIZE, centre.position[1] / CELL_SIZE]);
+            }
+        }
+        let mut holds: Vec<Hold> = seeds
+            .into_iter()
+            .filter_map(|(id, mut seeds)| {
+                let location = &self.locations[&id];
+                seeds.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+                Some(Hold { editor_id: location.editor_id.clone(), names: location.names.clone()?, seeds })
+            })
+            .collect();
+        holds.sort_by(|a, b| a.editor_id.cmp(&b.editor_id));
+        holds
     }
 
     /// The doors of the wanted Worlds that lead into interiors or other Worlds, named after the
@@ -659,7 +772,7 @@ pub fn build(game: &str, out: &Path, sets: &SetsFile, paths: &LocalPaths, locati
         for plugin in &set.plugins {
             plugins.push(find_file(&dirs, plugin)?);
         }
-        let Loaded { mut land, placements, markers, doors } = load(&plugins, world, &sets.overlay, &assets, sets.cell_pixels)?;
+        let Loaded { mut land, placements, markers, doors, holds } = load(&plugins, world, &sets.overlay, &assets, sets.cell_pixels)?;
         let defined = land.cells();
         if set.locked {
             always_shown.extend(&defined);
@@ -682,9 +795,16 @@ pub fn build(game: &str, out: &Path, sets: &SetsFile, paths: &LocalPaths, locati
         println!("  {} cells, {written} tiles written, x {}..{}, y {}..{}, {:.1}s", defined.len(), bounds[0], bounds[2], bounds[1], bounds[3], started.elapsed().as_secs_f32());
 
         let (mut found, used) = locations::locations(&markers, &doors, &sets.markers, &icons);
+        found.regions = locations::holds(&holds, &land.dry_cells(), &markers, &sets.markers.capitals);
         locations::drop_earlier(&mut found, &mut seen);
         icons_used.extend(used);
-        println!("  {} settlements, {} landmarks, {} interior entrances", found.settlements.len(), found.landmarks.len(), found.entrances.len());
+        println!(
+            "  {} settlements, {} landmarks, {} interior entrances, {} holds",
+            found.settlements.len(),
+            found.landmarks.len(),
+            found.entrances.len(),
+            found.regions.iter().filter(|hold| !hold.continues).count()
+        );
         write_locations(out, set, &found)?;
         entries.push(Some(manifest_set(set, sets.max_zoom(), &defined, Some(format!("locations/{}.json", set.id)))));
         missing_textures.append(&mut land.missing_textures);

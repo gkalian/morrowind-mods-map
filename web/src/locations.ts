@@ -33,6 +33,8 @@ export interface Location {
   cells?: Grid[]
   /** Regions only. */
   color?: string
+  /** Regions only: set when the pipeline guessed the borders, as for Skyrim's Holds. */
+  approximate?: boolean
   /** Where the picture of its map marker is, for a Skyrim Settlement or Landmark that has one. */
   icon?: string
 }
@@ -41,7 +43,7 @@ interface LocationsFile {
   settlements: { name: string; ru?: string; x: number; y: number; cells: Grid[]; icon?: string }[]
   landmarks?: { name: string; ru?: string; x: number; y: number; icon?: string }[]
   entrances: { name: string; ru?: string; x: number; y: number }[]
-  regions: { id: string; name: string; ru?: string; color: string; x: number; y: number; cells: Grid[]; continues?: boolean }[]
+  regions: { id: string; name: string; ru?: string; color: string; x: number; y: number; cells: Grid[]; continues?: boolean; approximate?: boolean }[]
   renamed: Grid[]
   cleared?: Grid[]
 }
@@ -131,6 +133,7 @@ export async function loadLocations(manifest: Manifest): Promise<MapLocations> {
         size: r.cells.length,
         cells: r.cells,
         color: r.color,
+        ...(r.approximate && { approximate: true }),
       }
       regionAreas.push(area)
       if (!r.continues) all.push(area)

@@ -65,7 +65,7 @@ describe('the page', () => {
     expect(document.querySelector('.panel')).toBeNull()
     expect(document.querySelector('.start h1')!.textContent).toBe('Choose a game')
     const cards = [...document.querySelectorAll<HTMLButtonElement>('.game-card')]
-    expect(cards.map((card) => [card.querySelector('.game-card__name')!.textContent, card.disabled])).toEqual([['Morrowind', false], ['Skyrim', true]])
+    expect(cards.map((card) => [card.querySelector('.game-card__name')!.textContent, card.disabled])).toEqual([['Morrowind', false], ['Skyrim', false]])
     expect(cards[0].querySelector('img')!.getAttribute('src')).toBe('data/morrowind/thumbnail.webp')
     expect(document.querySelector('.start__close'), 'nothing to go back to yet').toBeNull()
     cards[0].click()
