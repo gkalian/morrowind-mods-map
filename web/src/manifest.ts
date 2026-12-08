@@ -13,6 +13,19 @@ export interface Manifest {
   water: string
   transport?: string | null
   sets: PluginSet[]
+  /** For a Game of many Worlds: every World the Map can show, the first World first. */
+  worlds?: World[]
+  /** For a Game of many Worlds: the id of the World this manifest is of; set by the site. */
+  world?: string
+}
+
+/** A World of a Game, as the World selector lists it. */
+export interface World {
+  id: string
+  name: string
+  ru?: string
+  /** Folder of its data, relative to the Game's folder: empty for the first World. */
+  root: string
 }
 
 export interface PluginSet {
@@ -45,14 +58,25 @@ export interface PluginSet {
   land: number[]
 }
 
-/** Loads the manifest of a Game. */
-export async function loadManifest(game: GameId): Promise<Manifest> {
-  const root = gameRoot(game)
+async function fetchManifest(root: string): Promise<Omit<Manifest, 'root'>> {
   // The manifest names the build the tiles belong to, so it alone is never taken from the cache.
   const response = await fetch(`${root}manifest.json`, { cache: 'no-cache' })
   if (!response.ok) {
     throw new Error(`Could not load the map data (${response.status}). Run the pipeline first.`)
   }
-  // The file is the pipeline's own output; the site adds only where it came from.
-  return { ...((await response.json()) as Omit<Manifest, 'root'>), root }
+  return (await response.json()) as Omit<Manifest, 'root'>
+}
+
+/**
+ * Loads the manifest of a Game, or of the World `world` of it. The Game's manifest is that of
+ * its first World and lists the others; a World it does not list is the first one.
+ */
+export async function loadManifest(game: GameId, world: string | null = null): Promise<Manifest> {
+  const root = gameRoot(game)
+  // The file is the pipeline's own output; the site adds only where it came from and which World it is.
+  const first = await fetchManifest(root)
+  const wanted = first.worlds?.find((candidate) => candidate.id === world) ?? first.worlds?.[0]
+  if (!wanted?.root) return { ...first, root, ...(wanted && { world: wanted.id }) }
+  const own = await fetchManifest(`${root}${wanted.root}`)
+  return { ...own, root: `${root}${wanted.root}`, worlds: first.worlds, world: wanted.id }
 }

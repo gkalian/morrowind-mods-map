@@ -1,6 +1,6 @@
 import L from 'leaflet'
 import { localName, t } from './i18n'
-import { kindName, type Location } from './locations'
+import { placeKind, type Location } from './locations'
 import { findLocations } from './search'
 import { findRoutes, type RouteOption, type RoutePoint } from './route-search'
 import { createStopNamer, type TransportMode, type TransportNetwork, type TransportStop } from './transport-data'
@@ -182,7 +182,7 @@ export function createRoutePlanner(map: L.Map, locations: Location[], getNetwork
     function show(): void {
       const query = input.value.trim().toLowerCase()
       const special = query ? [...getNetwork().stops.values()].filter((stop) => stop.anchor && anchorName(stop)!.toLowerCase().includes(query)).map((stop) => ({ point: { x: stop.x, y: stop.y, stop, stopId: stop.id }, name: anchorName(stop)!, detail: t('routeApproximatePoint') })) : []
-      const places = findLocations(locations.filter((item) => getSets().has(item.set.id) && item.kind !== 'region'), input.value).map((place) => ({ point: { x: place.x, y: place.y, location: place }, name: place.name, detail: `${kindName(place.kind)} · ${place.set.name}` }))
+      const places = findLocations(locations.filter((item) => getSets().has(item.set.id) && item.kind !== 'region'), input.value).map((place) => ({ point: { x: place.x, y: place.y, location: place }, name: place.name, detail: `${placeKind(place)} · ${place.set.name}` }))
       matches = [...special, ...places].slice(0, 8)
       activeIndex = -1
       input.removeAttribute('aria-activedescendant')

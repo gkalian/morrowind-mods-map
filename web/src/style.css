@@ -318,6 +318,22 @@ body,
   border-color: var(--muted);
 }
 
+/* On a narrow screen the buttons leave the search box no room: it takes a row of its own. */
+@media (max-width: 420px) {
+  .panel-top {
+    flex-wrap: wrap;
+  }
+
+  .search {
+    flex-basis: 100%;
+    min-height: 40px;
+  }
+
+  .game-switch {
+    flex: 1;
+  }
+}
+
 /* A magnifying glass: a ring with a handle. */
 .search-icon {
   position: relative;
@@ -520,8 +536,42 @@ body,
 }
 
 .legend-modules > summary,
-.legend-display > summary {
+.legend-display > summary,
+.legend-worlds > summary {
   font-weight: 600;
+}
+
+/* World selector: one chip per World, the one shown filled. */
+.legend-worlds {
+  margin-bottom: 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.world-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.world-list a {
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.world-list a:hover,
+.world-list a:focus-visible {
+  background: var(--hover);
+}
+
+.world-list a[aria-current='page'] {
+  border-color: var(--fg);
+  background: var(--fg);
+  color: var(--bg-solid);
 }
 
 .legend-modules[open] > summary {
@@ -602,6 +652,12 @@ body,
   padding: 3px 8px;
   font: inherit;
   cursor: pointer;
+}
+
+.card a.card-world {
+  justify-self: start;
+  margin-top: 4px;
+  font-weight: 600;
 }
 
 /* Footer and credits */

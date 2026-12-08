@@ -59,6 +59,10 @@ enum Command {
         /// For trying things out: render only the Cells inside west,south,east,north.
         #[arg(long, value_delimiter = ',', allow_hyphen_values = true)]
         area: Vec<i32>,
+        /// For a Game of many Worlds: render the Terrain of these Worlds only, by id; the rest
+        /// keep their tiles. Every World's Locations are rebuilt.
+        #[arg(long, value_delimiter = ',')]
+        worlds: Vec<String>,
     },
     Transport {
         #[arg(long, default_value = ".")]
@@ -97,6 +101,22 @@ struct Manifest {
     water: String,
     transport: Option<String>,
     sets: Vec<ManifestSet>,
+    /// The Worlds the Map can switch between, the one of this manifest first; empty for a Game
+    /// of one World, and in the manifests of the other Worlds.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    worlds: Vec<ManifestWorld>,
+}
+
+/// A World of the Game, as the World selector lists it.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ManifestWorld {
+    id: String,
+    name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ru: Option<String>,
+    /// The folder of its data, relative to the Game's folder: empty for the first World.
+    root: String,
 }
 
 #[derive(Serialize)]
@@ -128,9 +148,9 @@ struct ManifestSet {
 
 fn main() -> Result<()> {
     match Cli::parse().command {
-        Command::Build { root, game, out, locations_only, only, area } => {
+        Command::Build { root, game, out, locations_only, only, area, worlds } => {
             let out = root.join(out.unwrap_or_else(|| data_dir(&game)));
-            build(&root, &game, &out, locations_only, &only, &area)
+            build(&root, &game, &out, locations_only, &only, &area, &worlds)
         }
         Command::Transport { root, game, out, only } => {
             let sets = SetsFile::load(&game_file(&root, &game))?;
@@ -148,7 +168,7 @@ fn data_dir(game: &str) -> PathBuf {
     Path::new("web/public/data").join(game)
 }
 
-fn build(root: &Path, game: &str, out: &Path, locations_only: bool, only: &[String], area: &[i32]) -> Result<()> {
+fn build(root: &Path, game: &str, out: &Path, locations_only: bool, only: &[String], area: &[i32], worlds: &[String]) -> Result<()> {
     let in_area = |grid: &Grid| match area {
         [west, south, east, north] => (*west..=*east).contains(&grid.0) && (*south..=*north).contains(&grid.1),
         _ => true,
@@ -156,7 +176,7 @@ fn build(root: &Path, game: &str, out: &Path, locations_only: bool, only: &[Stri
     let sets = SetsFile::load(&game_file(root, game))?;
     let paths = LocalPaths::load(&root.join("paths.local.toml"))?;
     if sets.format == Format::Tes5 {
-        return skyrim::build(game, out, &sets, &paths, locations_only, only, in_area);
+        return skyrim::build(game, out, &sets, &paths, &skyrim::Choice { locations_only, only, worlds }, in_area);
     }
     let dirs = paths.data_dirs();
     let total = Instant::now();
@@ -181,6 +201,7 @@ fn build(root: &Path, game: &str, out: &Path, locations_only: bool, only: &[Stri
         water: format!("#{:02x}{:02x}{:02x}", sets.water[0], sets.water[1], sets.water[2]),
         transport: None,
         sets: Vec::new(),
+        worlds: Vec::new(),
     };
     let mut entries: Vec<Option<ManifestSet>> = sets.sets.iter().map(|_| None).collect();
     let mut missing_textures: Vec<String> = Vec::new();
@@ -357,14 +378,14 @@ fn build(root: &Path, game: &str, out: &Path, locations_only: bool, only: &[Stri
         Ok(()) => manifest.transport = Some("transport/index.json".to_string()),
         Err(error) => println!("warning: transport data was not written: {error:#}"),
     }
-    write_manifest(out, manifest, entries, &sets, missing_textures)?;
+    write_manifest(out, manifest, entries, &sets, missing_textures, true)?;
     println!("done in {:.1}s", total.elapsed().as_secs_f32());
     Ok(())
 }
 
-/// Writes the manifest of a Game, with the Plugin Sets that have tiles, and its thumbnail, after
-/// warning of the textures that could not be loaded.
-fn write_manifest(out: &Path, mut manifest: Manifest, mut entries: Vec<Option<ManifestSet>>, sets: &SetsFile, mut missing_textures: Vec<String>) -> Result<()> {
+/// Writes the manifest of a Game or of one of its Worlds, with the Plugin Sets that have tiles,
+/// and, with `thumbnail`, the Game's thumbnail, after warning of the textures that could not be loaded.
+fn write_manifest(out: &Path, mut manifest: Manifest, mut entries: Vec<Option<ManifestSet>>, sets: &SetsFile, mut missing_textures: Vec<String>, thumbnail: bool) -> Result<()> {
     // The Map shows a Plugin Set only where its tiles are: kept tiles may be missing or partial.
     for entry in entries.iter_mut() {
         let Some(set) = entry else { continue };
@@ -390,7 +411,7 @@ fn write_manifest(out: &Path, mut manifest: Manifest, mut entries: Vec<Option<Ma
 
     fs::create_dir_all(out).with_context(|| format!("creating {}", out.display()))?;
     // The start screen shows each Game by its Base Set; without the picture the card is still there.
-    if let Some(base) = manifest.sets.iter().find(|set| set.locked) {
+    if let Some(base) = manifest.sets.iter().find(|set| set.locked).filter(|_| thumbnail) {
         let thumbnail = out.join(THUMBNAIL);
         match tiles::write_thumbnail(&out.join(&base.tiles), base.bounds, sets.min_zoom, base.max_native_zoom, &thumbnail) {
             Ok(()) => println!("wrote {}", thumbnail.display()),

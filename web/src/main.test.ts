@@ -151,11 +151,15 @@ describe('the page', () => {
     const writeText = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('denied'))
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
     const copy = card()!.querySelector('button')!
+    // The map writes its view into the address when it stops moving, which may be between the clicks.
+    const copied: string[] = []
+    copied.push(window.location.href)
     copy.click()
     await vi.waitFor(() => expect(copy.textContent).toBe('Link copied'))
+    copied.push(window.location.href)
     copy.click()
     await vi.waitFor(() => expect(copy.textContent).toBe('Could not copy'))
-    expect(writeText).toHaveBeenCalledWith(window.location.href)
+    expect(writeText.mock.calls).toEqual(copied.map((href) => [href]))
   })
 
   it('switches the language, rebuilding the legend as it was', async () => {

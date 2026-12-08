@@ -9,7 +9,7 @@ import { createIntervention, type Intervention } from './intervention'
 import { LabelLayer } from './labels'
 import { createLegend, type Shown } from './legend'
 import { closeLegendInfoWithin } from './legend-info'
-import { kindName, loadLocations, localize, type Kind, type Location } from './locations'
+import { loadLocations, localize, placeKind, type Kind, type Location } from './locations'
 import { loadManifest, type Manifest, type PluginSet } from './manifest'
 import { cellGrid, regionTint } from './overlays'
 import { createSearch } from './search'
@@ -17,10 +17,13 @@ import { hiddenTwin, initialSets, switchSet } from './sets'
 import { updateUrl } from './url'
 import { createRoutePlanner, type RoutePlanner } from './route-planner'
 import { createTransportLayer, TRANSPORT_MODES } from './transport'
+import { createWorldSelector, worldAddress, worldName } from './worlds'
 import { loadTransport, type TransportMode } from './transport-data'
 
 /** How far past the deepest rendered zoom the Map may be magnified. */
 const EXTRA_ZOOM = 1
+/** How many levels short of the deepest tiles a World opens at the arrival of a door into it. */
+const ARRIVAL_ZOOM_OUT = 3
 
 /** Room the panel takes on the left, kept clear when the Map first frames the land. */
 const PANEL_WIDTH = 370
@@ -121,14 +124,15 @@ function setsFromUrl(manifest: Manifest): Set<string> {
 }
 
 
-function locationCard(place: Location): HTMLElement {
+/** The card of a Location; `world` is the link of an Interior Entrance into another World. */
+function locationCard(place: Location, world?: { name: string; href: string }): HTMLElement {
   const card = document.createElement('div')
   card.className = 'card'
 
   const name = document.createElement('strong')
   name.textContent = place.name
   const kind = document.createElement('div')
-  kind.textContent = `${kindName(place.kind)} · ${place.set.name}`
+  kind.textContent = `${placeKind(place)} · ${place.set.name}`
   const cell = document.createElement('div')
   cell.textContent = t('cell', { x: Math.floor(place.x), y: Math.floor(place.y) })
 
@@ -145,6 +149,13 @@ function locationCard(place: Location): HTMLElement {
   })
 
   card.append(name, kind, cell, copy)
+  if (world) {
+    const open = document.createElement('a')
+    open.className = 'card-world'
+    open.href = world.href
+    open.textContent = t('openWorld', { world: world.name })
+    card.append(open)
+  }
   return card
 }
 
@@ -159,7 +170,8 @@ async function start(): Promise<void> {
   const game = initialGame(location.search, storedGame()) ?? (await chooseGame())
   rememberGame(game)
   updateUrl((params) => params.set('game', game))
-  const manifest = await loadManifest(game)
+  const manifest = await loadManifest(game, new URLSearchParams(location.search).get('world'))
+  updateUrl((params) => (manifest.world ? params.set('world', manifest.world) : params.delete('world')))
   // Transport data loads together with the Locations, not after them.
   let transportFailed = false
   const transportLoading = loadTransport(manifest).catch((error: unknown) => {
@@ -339,6 +351,16 @@ async function start(): Promise<void> {
     })
   })
 
+  /** The card of a Location, with the link of an Interior Entrance into another World the Map shows. */
+  function cardOf(place: Location): HTMLElement {
+    const to = place.to
+    const target = to && manifest.worlds?.find((world) => world.id === to.world)
+    if (!to || !target) return locationCard(place)
+    // Opened close enough to see the surroundings of the arrival.
+    const view = { x: to.x * manifest.cellSize, y: to.y * manifest.cellSize, z: manifest.maxNativeZoom - ARRIVAL_ZOOM_OUT }
+    return locationCard(place, { name: worldName(target), href: worldAddress(game, target.id, view) })
+  }
+
   let selected: Location | null = null
   let popup: L.Popup | null = null
 
@@ -350,7 +372,7 @@ async function start(): Promise<void> {
       onLegendChange()
     }
 
-    const card = L.popup({ offset: [0, -6], autoPan: !move }).setLatLng([place.y, place.x]).setContent(locationCard(place))
+    const card = L.popup({ offset: [0, -6], autoPan: !move }).setLatLng([place.y, place.x]).setContent(cardOf(place))
     card.on('remove', () => {
       if (selected !== place) return
       selected = null
@@ -378,7 +400,18 @@ async function start(): Promise<void> {
     intervention = createIntervention(map, transportData, manifest, locations, () => shown.sets, () => routePlanner?.cancelPicking())
   }
   const makeLegend = () => {
-    return createLegend(manifest.sets.filter((set) => !set.backdropFor), locations, shown, onLegendChange, (place) => select(place, true), transportData, transportFailed, routePlanner?.element, intervention?.element)
+    return createLegend(
+      manifest.sets.filter((set) => !set.backdropFor),
+      locations,
+      shown,
+      onLegendChange,
+      (place) => select(place, true),
+      transportData,
+      transportFailed,
+      routePlanner?.element,
+      intervention?.element,
+      createWorldSelector(manifest, game),
+    )
   }
   let legend = makeLegend()
 
@@ -480,7 +513,7 @@ async function start(): Promise<void> {
     legend = next
     labels?.refresh()
     transportLayer?.refresh()
-    if (selected && popup?.isOpen()) popup.setContent(locationCard(selected))
+    if (selected && popup?.isOpen()) popup.setContent(cardOf(selected))
     updateUrl((params) => params.set('lang', lang()))
   })
 

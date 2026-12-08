@@ -35,6 +35,51 @@ ignored_interiors = ["Creation Club Cell", "Quick Test Cell"]
 # The hold capitals among them: each Hold's name stands at its capital.
 capitals = [36, 38, 40, 42, 44, 46, 48, 50, 52]
 
+# The Holds are Regions. The plugins do not draw their borders: the Map gives each Cell to the
+# Hold of the nearest place known to lie in one, and only within the area of the region `border`,
+# the invisible wall around Skyrim.
+[holds]
+border = "BorderRegionSkyrim"
+
+[holds.colours]
+EastmarchHoldLocation = [200, 107, 74]
+FalkreathHoldLocation = [91, 142, 125]
+HaafingarHoldLocation = [212, 165, 60]
+HjaalmarchHoldLocation = [106, 127, 181]
+PaleHoldLocation = [160, 92, 143]
+ReachHoldLocation = [138, 168, 75]
+RiftHoldLocation = [79, 157, 184]
+WhiterunHoldLocation = [184, 130, 90]
+WinterholdHoldLocation = [123, 108, 168]
+
+# The other Worlds the Map can switch to, in the order of the legend: the id each has on the site
+# and in its data folder `worlds/<id>/`, and its editor ID. Each is drawn on its own, like the
+# main World; the plugins name them, so their names need no line here. The dungeons that are
+# Worlds of their own (Deepfolk Crossing, Blackreach's lifts and the like) are left out.
+[[worlds]]
+id = "solstheim"
+world = "DLC2SolstheimWorld"
+
+[[worlds]]
+id = "apocrypha"
+world = "DLC2ApocryphaWorld"
+
+[[worlds]]
+id = "blackreach"
+world = "Blackreach"
+
+[[worlds]]
+id = "sovngarde"
+world = "Sovngarde"
+
+[[worlds]]
+id = "forgottenvale"
+world = "DLC01FalmerValley"
+
+[[worlds]]
+id = "soulcairn"
+world = "DLC01SoulCairn"
+
 # The game as Skyrim Special Edition ships it; the DLC files are in the same archives.
 [[set]]
 id = "skyrim"

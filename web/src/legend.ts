@@ -70,9 +70,11 @@ export function createLegend(
   transportFailed: boolean,
   routePlanner?: HTMLElement,
   intervention?: HTMLElement,
+  worlds?: HTMLElement | null,
 ): Legend {
   const element = document.createElement('div')
   element.className = 'legend'
+  if (worlds) element.append(worlds)
   const syncs: (() => void)[] = []
   const modules = document.createElement('details')
   modules.className = 'legend-modules'

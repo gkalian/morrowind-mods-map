@@ -196,7 +196,13 @@ fn placed(id: u32, flags: u32, position: [f32; 3], extra: &[Vec<u8>]) -> Vec<u8>
 
 /// A door to the door `other`.
 fn teleport(other: u32) -> Vec<u8> {
-    field(b"XTEL", &[other.to_le_bytes().as_slice(), &[0; 28]].concat())
+    teleport_to(other, [0.0; 3])
+}
+
+/// A door to the door `other` that brings the player to `arrival`.
+fn teleport_to(other: u32, arrival: [f32; 3]) -> Vec<u8> {
+    let position: Vec<u8> = arrival.iter().flat_map(|value| value.to_le_bytes()).collect();
+    field(b"XTEL", &[other.to_le_bytes().as_slice(), &position, &[0; 16]].concat())
 }
 
 /// A map marker of type `kind`, named by string `name`.
@@ -216,7 +222,7 @@ fn named_world(id: u32, editor_id: &str, name: u32, cells: &[Vec<u8>]) -> Vec<u8
 /// `places.esm`, a localized plugin: Tamriel with map markers and doors into an interior, into
 /// the Overlay World Whiterun and into Blackreach.
 fn places(dir: &TempDir) -> PathBuf {
-    let english = [(1, "Skyrim"), (2, "Whiterun"), (3, "Blackreach"), (4, "Dragonsreach"), (5, "Riverwood"), (8, "Hidden"), (9, "Camp")];
+    let english = [(1, "Skyrim"), (2, "Whiterun"), (3, "Blackreach"), (4, "Dragonsreach"), (5, "Riverwood"), (8, "Hidden"), (9, "Camp"), (10, "Chained"), (11, "Chained Away")];
     let russian = [(1, "Скайрим"), (2, "Вайтран"), (3, "Черный Предел"), (4, "Драконий Предел"), (5, "Ривервуд"), (7, "Тайник"), (8, "Скрытое"), (9, "Лагерь")];
     fs::create_dir_all(dir.join("strings")).unwrap();
     fs::write(dir.join("strings/places_english.strings"), strings(Kind::Plain, &english)).unwrap();
@@ -226,19 +232,24 @@ fn places(dir: &TempDir) -> PathBuf {
     let tamriel = named_world(TAMRIEL, "Tamriel", 1, &[cell(0x30, (0, 0), &[], &[
         placed(0x400, 0, at(0.1), &[teleport(0x700)]),
         placed(0x401, 0, at(0.2), &[teleport(0x600)]),
-        placed(0x402, 0, at(0.3), &[teleport(0x601)]),
+        placed(0x402, 0, at(0.3), &[teleport_to(0x601, [2.0 * CELL_SIZE, 64.0, 0.0])]),
         placed(0x410, 0, at(0.5), &map_marker(5, 3)),
         placed(0x411, 0, at(0.6), &map_marker(7, 4)),
         placed(0x412, INITIALLY_DISABLED, at(0.7), &map_marker(8, 4)),
         placed(0x413, 0, at(0.8), &[map_marker(8, 4), vec![enabled_with(0x414, false)]].concat()),
         placed(0x414, INITIALLY_DISABLED, at(0.9), &[]),
         placed(0x415, 0, at(0.9), &[map_marker(9, 4), vec![enabled_with(0x414, true)]].concat()),
+        // Enabled with references that are themselves enabled with 0x414, whatever their own
+        // flags say; one of them stands in an interior.
+        placed(0x416, 0, at(0.9), &[map_marker(10, 4), vec![enabled_with(0x417, false)]].concat()),
+        placed(0x417, INITIALLY_DISABLED, at(0.9), &[enabled_with(0x414, true)]),
+        placed(0x418, 0, at(0.9), &[map_marker(11, 4), vec![enabled_with(0x701, false)]].concat()),
     ])]);
     let whiterun = named_world(WHITERUN, "WhiterunWorld", 2, &[cell(0x50, (1, 0), &[], &[placed(0x600, 0, at(1.0), &[teleport(0x401)])])]);
     let blackreach = named_world(BLACKREACH, "Blackreach", 3, &[cell(0x60, (2, 0), &[], &[placed(0x601, 0, at(2.0), &[teleport(0x402)])])]);
     let dragonsreach = [
         record(b"CELL", 0, 0x70, &[field(b"FULL", &4u32.to_le_bytes())]),
-        group(label(0x70), 6, &[group(label(0x70), 9, &[placed(0x700, 0, [0.0; 3], &[teleport(0x400)])])]),
+        group(label(0x70), 6, &[group(label(0x70), 9, &[placed(0x700, 0, [0.0; 3], &[teleport(0x400)]), placed(0x701, 0, [0.0; 3], &[enabled_with(0x414, false)])])]),
     ]
     .concat();
     let path = dir.join("places.esm");
@@ -259,16 +270,20 @@ fn map_markers_are_read_with_their_names_from_the_strings_files() {
     markers.sort();
     // A name only the Russian strings have is the English one too. The initially disabled
     // marker and the one enabled with it are left out; the one enabled when it is not is kept.
-    assert_eq!(markers, vec![("Camp", Some("Лагерь"), 4), ("Riverwood", Some("Ривервуд"), 3), ("Тайник", None, 4)]);
+    // Enable parents are followed up their chain.
+    assert_eq!(markers, vec![("Camp", Some("Лагерь"), 4), ("Chained", None, 4), ("Riverwood", Some("Ривервуд"), 3), ("Тайник", None, 4)]);
 }
 
 #[test]
 fn doors_lead_into_interiors_and_other_worlds_but_not_into_overlay_worlds() {
     let dir = TempDir::new();
     let loaded = load_from(&dir, &[places(&dir)]);
-    let mut doors: Vec<_> = loaded.doors.iter().map(|door| (door.names.en.as_str(), door.names.ru.as_deref(), door.position[0] / CELL_SIZE)).collect();
+    let mut doors: Vec<_> = loaded.doors.iter().map(|door| (door.names.en.as_str(), door.names.ru.as_deref(), door.position[0] / CELL_SIZE, door.to.clone())).collect();
     doors.sort_by(|a, b| a.0.cmp(b.0));
-    assert_eq!(doors, vec![("Blackreach", Some("Черный Предел"), 0.3), ("Dragonsreach", Some("Драконий Предел"), 0.1)]);
+    // A door into another World says which, by its editor ID, and where it brings the player.
+    let into_blackreach = Some(("blackreach".to_string(), [2.0 * CELL_SIZE, 64.0, 0.0]));
+    assert_eq!(doors, vec![("Blackreach", Some("Черный Предел"), 0.3, into_blackreach), ("Dragonsreach", Some("Драконий Предел"), 0.1, None)]);
+    assert_eq!(loaded.name, Some(Names { en: "Skyrim".to_string(), ru: Some("Скайрим".to_string()) }));
 }
 
 fn location(id: u32, editor_id: &str, name: &str, extra: &[Vec<u8>]) -> Vec<u8> {
@@ -296,6 +311,10 @@ fn holds_are_the_locations_with_the_hold_keyword_with_the_places_whose_location_
             location(0x920, "SovngardeLocation", "Sovngarde", &[]),
             location(0x930, "EmptyHoldLocation", "Empty Hold", &[field(b"KWDA", &0x900u32.to_le_bytes())]),
         ]),
+        group(*b"REGN", 0, &[
+            region(0x940, "BorderRegionSkyrim", TAMRIEL, &[[0.0, 0.0], [10.0, 0.0], [10.0, 5.0]]),
+            region(0x941, "BorderRegionElsewhere", 0x99, &[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]]),
+        ]),
         group(*b"WRLD", 0, &[tamriel]),
     ];
     let path = dir.join("holds.esm");
@@ -303,4 +322,12 @@ fn holds_are_the_locations_with_the_hold_keyword_with_the_places_whose_location_
     let loaded = load_from(&dir, &[path]);
 
     assert_eq!(loaded.holds, vec![Hold { editor_id: "WhiterunHoldLocation".into(), names: Names { en: "Whiterun Hold".into(), ru: None }, seeds: vec![[3.25, 0.0], [5.5, 0.5]] }]);
+    // Only the regions of the World drawn, in Cells, by their editor IDs in lower case.
+    assert_eq!(loaded.areas, HashMap::from([("borderregionskyrim".to_string(), vec![vec![[0.0, 0.0], [10.0, 0.0], [10.0, 5.0]]])]));
+}
+
+fn region(id: u32, editor_id: &str, world: u32, points: &[[f32; 2]]) -> Vec<u8> {
+    let points: Vec<u8> = points.iter().flatten().flat_map(|value| (value * CELL_SIZE).to_le_bytes()).collect();
+    let count = (points.len() as u32 / 8).to_le_bytes();
+    record(b"REGN", 0, id, &[text(b"EDID", editor_id), field(b"WNAM", &world.to_le_bytes()), field(b"RPLI", &count), field(b"RPLD", &points)])
 }

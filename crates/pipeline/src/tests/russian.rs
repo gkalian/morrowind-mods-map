@@ -67,7 +67,7 @@ fn translates_the_locations_of_a_set_and_counts_what_is_left() {
     let area = |id: &str, name: &str| RegionArea { id: id.into(), name: name.into(), ru: None, color: String::new(), x: 0.0, y: 0.0, cells: vec![], continues: false, approximate: false };
     let mut locations = Locations {
         settlements: vec![Settlement { name: "Balmora".into(), ru: None, x: 0.0, y: 0.0, cells: vec![], icon: None }],
-        entrances: vec![Entrance { name: "Balmora, Temple".into(), ru: None, x: 0.0, y: 0.0 }],
+        entrances: vec![Entrance { name: "Balmora, Temple".into(), ru: None, x: 0.0, y: 0.0, to: None }],
         regions: vec![area("ascadian isles region", "Ascadian Isles"), area("west gash region", "West Gash"), area("kept english", "Kept English")],
         ..Locations::default()
     };

@@ -7,6 +7,11 @@ export const LANGS: Lang[] = ['en', 'ru']
 
 export type StringKey = keyof typeof en
 
+/** Whether a key built at run time, such as a type's, names a string. */
+export function isStringKey(key: string): key is StringKey {
+  return key in en
+}
+
 /** Every language must have every key English has; `tsc` fails otherwise. */
 const STRINGS: Record<Lang, Record<StringKey, string>> = { en, ru }
 

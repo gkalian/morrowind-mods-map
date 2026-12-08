@@ -1,5 +1,5 @@
 import { onLangChange, t } from './i18n'
-import { kindName, type Kind, type Location } from './locations'
+import { placeKind, type Kind, type Location } from './locations'
 
 const MAX_RESULTS = 30
 const KIND_RANK: Kind[] = ['settlement', 'landmark', 'region', 'entrance']
@@ -68,7 +68,7 @@ export function createSearch(locations: Location[], onPick: (location: Location)
         const name = document.createElement('span')
         name.textContent = location.name
         const detail = document.createElement('small')
-        detail.textContent = `${kindName(location.kind)} · ${location.set.name}`
+        detail.textContent = `${placeKind(location)} · ${location.set.name}`
         button.append(name, detail)
         button.addEventListener('click', () => pick(location))
         item.append(button)

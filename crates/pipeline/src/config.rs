@@ -24,6 +24,9 @@ pub struct SetsFile {
     /// Editor IDs of the Overlay Worlds, drawn into the tiles of `world` where they stand.
     #[serde(default)]
     pub overlay: Vec<String>,
+    /// The other Worlds the Map can switch to, in the order the legend lists them.
+    #[serde(default)]
+    pub worlds: Vec<WorldConfig>,
     pub cell_pixels: u32,
     pub min_zoom: u8,
     pub water: [u8; 3],
@@ -33,6 +36,29 @@ pub struct SetsFile {
     pub transport: TransportConfig,
     #[serde(default)]
     pub markers: MarkersConfig,
+    #[serde(default)]
+    pub holds: HoldsConfig,
+}
+
+/// A World the Map can switch to besides `world`: a `[[worlds]]` table.
+#[derive(Debug, Deserialize)]
+pub struct WorldConfig {
+    /// Its id on the site, in links and in the name of its data folder under `worlds/`.
+    pub id: String,
+    /// Its editor ID in the plugins.
+    pub world: String,
+}
+
+/// How the Holds of a `tes5` Game are drawn: the `[holds]` table.
+#[derive(Debug, Default, Deserialize)]
+pub struct HoldsConfig {
+    /// The editor ID of the region whose area is the border of the land the Holds share: past
+    /// it the Map tints no Hold.
+    pub border: Option<String>,
+    /// Colours of the Holds by the editor IDs of their locations. A Hold not listed gets one
+    /// from a fixed set, picked by its editor ID.
+    #[serde(default)]
+    pub colours: std::collections::BTreeMap<String, [u8; 3]>,
 }
 
 /// How the map markers of a `tes5` Game become Locations: the `[markers]` table.

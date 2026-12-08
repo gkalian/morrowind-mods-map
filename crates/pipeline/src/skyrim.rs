@@ -25,7 +25,7 @@ mod locations;
 use crate::config::{find_file, LocalPaths, PluginSet, SetsFile};
 use crate::objects::{Objects, Placement};
 use crate::render::{shade, Ground, Surface};
-use crate::{bounds_of, manifest_set, render_terrain, write_locations, write_manifest, Manifest, ManifestSet};
+use crate::{bounds_of, manifest_set, render_terrain, write_locations, write_manifest, Manifest, ManifestSet, ManifestWorld};
 
 /// Side of a Cell in game units.
 pub const CELL_SIZE: f32 = records::CELL_SIZE;
@@ -223,6 +223,8 @@ impl Ground for Land {
 
 /// What the plugins of a set say about the World the Map shows.
 pub struct Loaded {
+    /// The name of the World as the game shows it, where it has one.
+    pub name: Option<Names>,
     pub land: Land,
     pub placements: Vec<Placement>,
     /// The named map markers of the World and its Overlay Worlds, in no set order.
@@ -231,7 +233,12 @@ pub struct Loaded {
     pub doors: Vec<Door>,
     /// The Holds, with the places in the World known to lie in each.
     pub holds: Vec<Hold>,
+    /// The areas of the World's regions by their editor IDs in lower case: polygons in Cells.
+    pub areas: HashMap<String, Polygons>,
 }
+
+/// The area of a region: polygons with their points in Cells.
+pub type Polygons = Vec<Vec<[f32; 2]>>;
 
 /// A Hold: a location record with the `LocTypeHold` keyword.
 #[derive(Debug, Clone, PartialEq)]
@@ -273,6 +280,9 @@ pub struct Marker {
 pub struct Door {
     pub names: Names,
     pub position: [f32; 3],
+    /// For a door into another World: that World's editor ID in lower case, and where in it the
+    /// door brings the player, in game units.
+    pub to: Option<(String, [f32; 3])>,
 }
 
 /// Where a door stands: in a World, or in an interior Cell, by global ID.
@@ -358,21 +368,26 @@ struct Reader {
     references: HashMap<GlobalId, (GlobalId, records::Reference)>,
     /// Names of every World.
     world_names: HashMap<GlobalId, Names>,
+    /// Editor IDs of every World, in lower case.
+    world_editor_ids: HashMap<GlobalId, String>,
     /// Names of the interior Cells.
     interiors: HashMap<GlobalId, Names>,
     /// Where each door that leads somewhere stands, in any World or interior.
     door_places: HashMap<GlobalId, DoorPlace>,
-    /// The doors of the wanted Worlds: where each stands and the door on its other side.
-    teleports: HashMap<GlobalId, ([f32; 3], GlobalId)>,
+    /// The doors of the wanted Worlds: where each stands, the door on its other side and where
+    /// that door brings the player.
+    teleports: HashMap<GlobalId, ([f32; 3], GlobalId, [f32; 3])>,
     markers: HashMap<GlobalId, Marker>,
     /// The references and actors that a quest enables later, anywhere.
     disabled: HashSet<GlobalId>,
-    /// The references of the wanted Worlds that are enabled with another: the other, and
+    /// The references and actors that are enabled with another, anywhere: the other, and
     /// whether they are enabled when it is disabled.
     parents: HashMap<GlobalId, (GlobalId, bool)>,
     /// The keywords that mark a location record as a Hold.
     hold_keywords: HashSet<GlobalId>,
     locations: HashMap<GlobalId, GameLocation>,
+    /// The areas of every region by its editor ID in lower case: its World and its polygons.
+    areas: HashMap<String, (GlobalId, Polygons)>,
 }
 
 impl Reader {
@@ -394,7 +409,7 @@ impl Reader {
         // A localized plugin keeps the names it gives in strings files of its own.
         let strings = if localized { PluginStrings::load(&name, assets) } else { PluginStrings::default() };
         self.files.push(name);
-        let mut kinds: Vec<Tag> = vec![*b"WRLD", *b"CELL", *b"LTEX", *b"TXST", *b"KYWD", *b"LCTN"];
+        let mut kinds: Vec<Tag> = vec![*b"WRLD", *b"CELL", *b"LTEX", *b"TXST", *b"KYWD", *b"LCTN", *b"REGN"];
         kinds.extend(PLACEABLE);
         for located in plugin.records_of(&kinds) {
             let located = located.map_err(|error| anyhow!("{}: {error}", path.display()))?;
@@ -409,6 +424,15 @@ impl Reader {
                 } else {
                     self.disabled.remove(&id);
                 }
+                // Any reference can be an enable parent, wherever it stands.
+                let parent = fields.get(b"XESP").filter(|data| data.len() >= 4).and_then(|data| {
+                    let parent = self.global(header, own, FormId(u32::from_le_bytes(data[..4].try_into().unwrap())))?;
+                    Some((parent, data.get(4).is_some_and(|flags| flags & 1 != 0)))
+                });
+                match parent {
+                    Some(parent) => self.parents.insert(id, parent),
+                    None => self.parents.remove(&id),
+                };
             }
             match &record.kind {
                 b"WRLD" => {
@@ -417,6 +441,7 @@ impl Reader {
                         None => self.world_names.remove(&id),
                     };
                     let editor_id = fields.editor_id().unwrap_or_default();
+                    self.world_editor_ids.insert(id, editor_id.to_ascii_lowercase());
                     let main = editor_id.eq_ignore_ascii_case(world);
                     if main || overlay.iter().any(|name| name.eq_ignore_ascii_case(&editor_id)) {
                         self.worlds.insert(id, !main);
@@ -513,16 +538,38 @@ impl Reader {
                         Some(marker) => self.markers.insert(id, marker),
                         None => self.markers.remove(&id),
                     };
-                    match reference.parent.and_then(|parent| Some((self.global(header, own, parent.reference)?, parent.opposite))) {
-                        Some(parent) => self.parents.insert(id, parent),
-                        None => self.parents.remove(&id),
-                    };
-                    match reference.teleport.and_then(|teleport| self.global(header, own, teleport.door)) {
-                        Some(door) => self.teleports.insert(id, (reference.position, door)),
+                    match reference.teleport.as_ref().and_then(|teleport| Some((self.global(header, own, teleport.door)?, teleport.position))) {
+                        Some((door, arrival)) => self.teleports.insert(id, (reference.position, door, arrival)),
                         None => self.teleports.remove(&id),
                     };
                     let Some(base) = self.global(header, own, reference.base) else { continue };
                     self.references.insert(id, (base, reference));
+                }
+                b"REGN" => {
+                    let name = fields.editor_id().unwrap_or_default().to_ascii_lowercase();
+                    let world = fields.form_id(b"WNAM").and_then(|world| self.global(header, own, world));
+                    match world {
+                        Some(world) if record.flags & DELETED == 0 => {
+                            let polygons = fields
+                                .all(b"RPLD")
+                                .map(|points| {
+                                    points
+                                        .as_chunks::<8>()
+                                        .0
+                                        .iter()
+                                        .map(|point| {
+                                            let [x, y] = [&point[..4], &point[4..]].map(|value| f32::from_le_bytes(value.try_into().unwrap()));
+                                            [x / CELL_SIZE, y / CELL_SIZE]
+                                        })
+                                        .collect()
+                                })
+                                .collect();
+                            self.areas.insert(name, (world, polygons));
+                        }
+                        _ => {
+                            self.areas.remove(&name);
+                        }
+                    }
                 }
                 b"KYWD" => {
                     if fields.editor_id().is_some_and(|name| name.eq_ignore_ascii_case(HOLD_KEYWORD)) {
@@ -566,8 +613,12 @@ impl Reader {
     }
 
     fn finish(self, assets: &Assets, texture_pixels: u32) -> Loaded {
+        let name = self.worlds.iter().find(|(_, &overlay)| !overlay).and_then(|(id, _)| self.world_names.get(id)).cloned();
         let doors = self.doors();
         let holds = self.holds();
+        // The regions come before the Worlds in a plugin, so which World is wanted is known only now.
+        let main: HashSet<GlobalId> = self.worlds.iter().filter(|(_, &overlay)| !overlay).map(|(&id, _)| id).collect();
+        let areas = self.areas.iter().filter(|(_, (world, _))| main.contains(world)).map(|(name, (_, polygons))| (name.clone(), polygons.clone())).collect();
         let markers = self.markers.iter().filter(|(id, _)| self.shown(**id)).map(|(_, marker)| marker.clone()).collect();
         let Reader { main_land, overlay_land, landscape_textures, texture_sets, models, references, water, world_water, .. } = self;
         // The colour texture of each landscape texture used, by its file.
@@ -634,15 +685,25 @@ impl Reader {
         // The order of a hash map changes from run to run; the tiles should not.
         placements.sort_by(|a, b| a.position.partial_cmp(&b.position).unwrap_or(std::cmp::Ordering::Equal).then_with(|| a.mesh.cmp(&b.mesh)));
 
-        Loaded { land: Land { cells, textures, water, world_water, missing_textures }, placements, markers, doors, holds }
+        Loaded { name, land: Land { cells, textures, water, world_water, missing_textures }, placements, markers, doors, holds, areas }
     }
 
     /// Whether a reference of the wanted Worlds is there when the game starts, as far as the
     /// reference it is enabled with says: it is when that one is, or when it is not if it says so.
     fn shown(&self, id: GlobalId) -> bool {
         match self.parents.get(&id) {
-            Some(&(parent, opposite)) => self.disabled.contains(&parent) == opposite,
+            Some(&(parent, opposite)) => self.enabled(parent, 0) != opposite,
             None => true,
+        }
+    }
+
+    /// Whether a reference is there when the game starts. One with an enable parent follows its
+    /// parent, whatever its own flag says.
+    fn enabled(&self, id: GlobalId, depth: u32) -> bool {
+        match self.parents.get(&id) {
+            // Parents can loop in a broken plugin.
+            Some(&(parent, opposite)) if depth < 32 => self.enabled(parent, depth + 1) != opposite,
+            _ => !self.disabled.contains(&id),
         }
     }
 
@@ -692,13 +753,13 @@ impl Reader {
         self.teleports
             .iter()
             .filter(|(id, _)| self.shown(**id))
-            .filter_map(|(_, &(position, other))| {
-                let names = match *self.door_places.get(&other)? {
-                    DoorPlace::Interior(cell) => self.interiors.get(&cell)?,
+            .filter_map(|(_, &(position, other, arrival))| {
+                let (names, to) = match *self.door_places.get(&other)? {
+                    DoorPlace::Interior(cell) => (self.interiors.get(&cell)?, None),
                     DoorPlace::World(world) if self.worlds.contains_key(&world) => return None,
-                    DoorPlace::World(world) => self.world_names.get(&world)?,
+                    DoorPlace::World(world) => (self.world_names.get(&world)?, self.world_editor_ids.get(&world).map(|editor_id| (editor_id.clone(), arrival))),
                 };
-                Some(Door { names: names.clone(), position })
+                Some(Door { names: names.clone(), position, to })
             })
             .collect()
     }
@@ -725,12 +786,52 @@ pub fn load(plugins: &[PathBuf], world: &str, overlay: &[String], assets: &Asset
     Ok(reader.finish(assets, cell_pixels))
 }
 
-/// Builds the Terrain of a Game of the `tes5` format: one World with its Overlay Worlds.
-pub fn build(game: &str, out: &Path, sets: &SetsFile, paths: &LocalPaths, locations_only: bool, only: &[String], in_area: impl Fn(&Grid) -> bool) -> Result<()> {
+/// What a build of a `tes5` Game does, as asked on the command line.
+pub struct Choice<'a> {
+    /// Rebuild the Locations and keep every tile.
+    pub locations_only: bool,
+    /// Render the Terrain of these Plugin Sets only, by id; empty for all.
+    pub only: &'a [String],
+    /// Render the Terrain of these Worlds only, by id; empty for all.
+    pub worlds: &'a [String],
+}
+
+/// A World the Map shows: the main one, with its Overlay Worlds drawn into it, or one of the
+/// other Worlds the Map can switch to.
+struct WorldPlan<'a> {
+    /// Its id on the site.
+    id: String,
+    editor_id: &'a str,
+    overlay: &'a [String],
+    /// Its data folder: the Game's for the main World, `worlds/<id>/` in it for the others.
+    out: PathBuf,
+    /// The folder relative to the Game's, as the site finds it.
+    root: String,
+    main: bool,
+}
+
+/// What building a World gives: its manifest, still to be written, and its name.
+struct BuiltWorld {
+    manifest: Manifest,
+    entries: Vec<Option<ManifestSet>>,
+    missing_textures: Vec<String>,
+    name: Option<Names>,
+}
+
+/// Builds the Terrain and the Locations of a Game of the `tes5` format: its main World with the
+/// Overlay Worlds, and each of the other Worlds listed under `worlds`, each into a folder of its own.
+pub fn build(game: &str, out: &Path, sets: &SetsFile, paths: &LocalPaths, choice: &Choice, in_area: impl Fn(&Grid) -> bool) -> Result<()> {
     let total = Instant::now();
-    let world = sets.world.as_deref().context("the Game names no world")?;
+    let main = sets.world.as_deref().context("the Game names no world")?;
     let dirs = vec![paths.game_dir(game)?];
-    println!("{} Plugin Sets of the World {world}, {} pixels per Cell, zoom {}..{}", sets.sets.len(), sets.cell_pixels, sets.min_zoom, sets.max_zoom());
+    println!(
+        "{} Plugin Sets of the World {main} and {} other Worlds, {} pixels per Cell, zoom {}..{}",
+        sets.sets.len(),
+        sets.worlds.len(),
+        sets.cell_pixels,
+        sets.min_zoom,
+        sets.max_zoom()
+    );
     println!("data files: {}", dirs[0].display());
 
     let mut assets = Assets::new(dirs.clone());
@@ -748,9 +849,61 @@ pub fn build(game: &str, out: &Path, sets: &SetsFile, paths: &LocalPaths, locati
             Vec::new()
         }
     };
-    let mut icons_used = HashSet::new();
-    let mut seen = HashSet::new();
 
+    let mut plans = vec![WorldPlan { id: main.to_ascii_lowercase(), editor_id: main, overlay: &sets.overlay, out: out.to_path_buf(), root: String::new(), main: true }];
+    for world in &sets.worlds {
+        let root = format!("worlds/{}/", world.id);
+        plans.push(WorldPlan { id: world.id.clone(), editor_id: &world.world, overlay: &[], out: out.join(&root), root, main: false });
+    }
+    for id in choice.worlds {
+        if !plans.iter().any(|plan| &plan.id == id) {
+            return Err(anyhow!("no World {id} in the Game; its Worlds are {}", plans.iter().map(|plan| plan.id.as_str()).collect::<Vec<_>>().join(", ")));
+        }
+    }
+    // Doors name the World they lead into by its editor ID.
+    let ids: HashMap<String, String> = plans.iter().map(|plan| (plan.editor_id.to_ascii_lowercase(), plan.id.clone())).collect();
+
+    let mut built = Vec::new();
+    for plan in &plans {
+        println!("\n== World {} ({})", plan.editor_id, plan.id);
+        let render = !choice.locations_only && (choice.worlds.is_empty() || choice.worlds.contains(&plan.id));
+        built.push(build_world(plan, sets, &dirs, &assets, &icons, &ids, render, choice.only, &in_area)?);
+    }
+    let worlds: Vec<ManifestWorld> = plans
+        .iter()
+        .zip(&built)
+        .map(|(plan, world)| {
+            let names = world.name.clone().unwrap_or_else(|| Names { en: plan.editor_id.to_string(), ru: None });
+            ManifestWorld { id: plan.id.clone(), name: names.en, ru: names.ru, root: plan.root.clone() }
+        })
+        .collect();
+    let mut worlds = Some(worlds).filter(|worlds| worlds.len() > 1);
+    for (plan, world) in plans.iter().zip(built) {
+        let mut manifest = world.manifest;
+        if plan.main {
+            manifest.worlds = worlds.take().unwrap_or_default();
+        }
+        println!("\n== Manifest of {}", plan.id);
+        write_manifest(&plan.out, manifest, world.entries, sets, world.missing_textures, plan.main)?;
+    }
+    println!("done in {:.1}s", total.elapsed().as_secs_f32());
+    Ok(())
+}
+
+/// Builds one World: the Terrain of each Plugin Set when `render`, and its Locations, into the
+/// World's folder.
+#[allow(clippy::too_many_arguments)]
+fn build_world(
+    plan: &WorldPlan,
+    sets: &SetsFile,
+    dirs: &[PathBuf],
+    assets: &Assets,
+    icons: &[Option<icons::Icon>],
+    ids: &HashMap<String, String>,
+    render: bool,
+    only: &[String],
+    in_area: &impl Fn(&Grid) -> bool,
+) -> Result<BuiltWorld> {
     let manifest = Manifest {
         build: SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs(),
         cell_size: sets.format.cell_size(),
@@ -759,10 +912,14 @@ pub fn build(game: &str, out: &Path, sets: &SetsFile, paths: &LocalPaths, locati
         water: format!("#{:02x}{:02x}{:02x}", sets.water[0], sets.water[1], sets.water[2]),
         transport: None,
         sets: Vec::new(),
+        worlds: Vec::new(),
     };
-    let wanted = |set: &PluginSet| !locations_only && (only.is_empty() || only.contains(&set.id));
+    let wanted = |set: &PluginSet| render && (only.is_empty() || only.contains(&set.id));
+    let mut icons_used = HashSet::new();
+    let mut seen = HashSet::new();
     let mut entries: Vec<Option<ManifestSet>> = Vec::new();
     let mut missing_textures = Vec::new();
+    let mut name = None;
     // Each set is drawn with everything loaded before it, as the game would show it.
     let mut plugins: Vec<PathBuf> = Vec::new();
     let mut always_shown: HashSet<Grid> = HashSet::new();
@@ -770,9 +927,11 @@ pub fn build(game: &str, out: &Path, sets: &SetsFile, paths: &LocalPaths, locati
         let started = Instant::now();
         println!("\n[{}/{}] {}", step + 1, sets.sets.len(), set.name);
         for plugin in &set.plugins {
-            plugins.push(find_file(&dirs, plugin)?);
+            plugins.push(find_file(dirs, plugin)?);
         }
-        let Loaded { mut land, placements, markers, doors, holds } = load(&plugins, world, &sets.overlay, &assets, sets.cell_pixels)?;
+        let loaded = load(&plugins, plan.editor_id, plan.overlay, assets, sets.cell_pixels)?;
+        let Loaded { name: world_name, mut land, placements, markers, doors, holds, areas } = loaded;
+        name = world_name.or(name);
         let defined = land.cells();
         if set.locked {
             always_shown.extend(&defined);
@@ -783,8 +942,8 @@ pub fn build(game: &str, out: &Path, sets: &SetsFile, paths: &LocalPaths, locati
             objects.add_placed(&set.id, placements, |mesh| assets.model(mesh), |name| assets.texture(name));
             println!("  {} models placed {} times", objects.models(), objects.placed());
             let solid: HashSet<Grid> = always_shown.iter().chain(&defined).copied().collect();
-            let cells: Vec<Grid> = defined.iter().copied().filter(&in_area).collect();
-            let written = render_terrain(&land, Some(&objects), &cells, Some(&solid), &out.join("tiles").join(&set.id), sets, sets.cell_pixels, started)?;
+            let cells: Vec<Grid> = defined.iter().copied().filter(in_area).collect();
+            let written = render_terrain(&land, Some(&objects), &cells, Some(&solid), &plan.out.join("tiles").join(&set.id), sets, sets.cell_pixels, started)?;
             crate::report_missing_models(objects);
             written
         } else {
@@ -794,25 +953,34 @@ pub fn build(game: &str, out: &Path, sets: &SetsFile, paths: &LocalPaths, locati
         let bounds = bounds_of(&defined);
         println!("  {} cells, {written} tiles written, x {}..{}, y {}..{}, {:.1}s", defined.len(), bounds[0], bounds[2], bounds[1], bounds[3], started.elapsed().as_secs_f32());
 
-        let (mut found, used) = locations::locations(&markers, &doors, &sets.markers, &icons);
-        found.regions = locations::holds(&holds, &land.dry_cells(), &markers, &sets.markers.capitals);
+        let (mut found, used) = locations::locations(&markers, &doors, &sets.markers, icons, ids);
+        // The Holds are those of the main World.
+        if plan.main {
+            let mut tinted = locations::inland(&defined, &land.dry_cells());
+            if let Some(border) = &sets.holds.border {
+                match areas.get(&border.to_ascii_lowercase()) {
+                    Some(polygons) => tinted.retain(|&grid| locations::within(grid, polygons)),
+                    None => println!("  no region {border} for the border of the Holds"),
+                }
+            }
+            found.regions = locations::holds(&holds, &tinted, &markers, &sets.markers.capitals, &sets.holds.colours);
+        }
         locations::drop_earlier(&mut found, &mut seen);
         icons_used.extend(used);
         println!(
-            "  {} settlements, {} landmarks, {} interior entrances, {} holds",
+            "  {} settlements, {} landmarks, {} interior entrances ({} into other Worlds), {} holds",
             found.settlements.len(),
             found.landmarks.len(),
             found.entrances.len(),
+            found.entrances.iter().filter(|entrance| entrance.to.is_some()).count(),
             found.regions.iter().filter(|hold| !hold.continues).count()
         );
-        write_locations(out, set, &found)?;
+        write_locations(&plan.out, set, &found)?;
         entries.push(Some(manifest_set(set, sets.max_zoom(), &defined, Some(format!("locations/{}.json", set.id)))));
         missing_textures.append(&mut land.missing_textures);
     }
-    write_icons(out, &icons, &icons_used)?;
-    write_manifest(out, manifest, entries, sets, missing_textures)?;
-    println!("done in {:.1}s", total.elapsed().as_secs_f32());
-    Ok(())
+    write_icons(&plan.out, icons, &icons_used)?;
+    Ok(BuiltWorld { manifest, entries, missing_textures, name })
 }
 
 /// Writes the icons of the map marker types in `used` to `icons/` in `out`.

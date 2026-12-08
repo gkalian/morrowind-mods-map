@@ -1,5 +1,5 @@
 import L from 'leaflet'
-import type { Kind, Location } from './locations'
+import { typeName, type Kind, type Location } from './locations'
 
 /** Zoom range in which each kind of Location is drawn. */
 const ZOOM_RANGE: Record<Kind, [number, number]> = {
@@ -113,7 +113,8 @@ export class LabelLayer {
   private marker(location: Location, withName: boolean, isSelected: boolean): L.Marker {
     const element = document.createElement('div')
     element.className = `loc loc-${location.kind}${isSelected ? ' loc-selected' : ''}`
-    element.title = location.name
+    const type = typeName(location)
+    element.title = type ? `${location.name} · ${type}` : location.name
     if (location.icon) {
       const icon = document.createElement('img')
       icon.src = location.icon

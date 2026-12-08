@@ -78,6 +78,10 @@ pub struct Landmark {
     /// The icon of its map marker, as a path from the data folder of the Game.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
+    /// The type of its map marker: the name of the marker's symbol in the game's map movie, such
+    /// as `cave` or `nordicruin`. The Map names the type from it.
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -85,6 +89,19 @@ pub struct Entrance {
     pub name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ru: Option<String>,
+    pub x: f32,
+    pub y: f32,
+    /// For an entrance into another World the Map shows: that World and where its door brings
+    /// the player.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub to: Option<WorldLink>,
+}
+
+/// A place in another World of the Game, in its Cells.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct WorldLink {
+    /// The World's id on the site.
+    pub world: String,
     pub x: f32,
     pub y: f32,
 }
@@ -229,7 +246,7 @@ impl Collector {
         }
         for (name, positions) in doors {
             for [x, y] in entrances_of(positions) {
-                out.entrances.push(Entrance { name: name.clone(), ru: None, x, y });
+                out.entrances.push(Entrance { name: name.clone(), ru: None, x, y, to: None });
             }
         }
 

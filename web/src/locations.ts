@@ -1,4 +1,4 @@
-import { lang, t, type StringKey } from './i18n'
+import { isStringKey, lang, t, type StringKey } from './i18n'
 import type { Manifest, PluginSet } from './manifest'
 
 export type Kind = 'settlement' | 'landmark' | 'entrance' | 'region'
@@ -11,6 +11,22 @@ const PLURALS: Record<Kind, StringKey> = { settlement: 'settlements', landmark: 
 
 export function kindPlural(kind: Kind): string {
   return t(PLURALS[kind])
+}
+
+/**
+ * The name of a Landmark's type, from the symbol of its map marker in the game's map movie.
+ * Every Jarl's castle has a symbol of its own; they are all one type. A type without a name of
+ * its own, such as the plain `landmark`, has none.
+ */
+export function typeName(location: Location): string | undefined {
+  if (!location.type) return undefined
+  const key = `type.${location.type.endsWith('castle') ? 'castle' : location.type}`
+  return isStringKey(key) ? t(key) : undefined
+}
+
+/** What a place is: the type of a Landmark where it has one, or else its kind. */
+export function placeKind(location: Location): string {
+  return typeName(location) ?? kindName(location.kind)
 }
 
 export type Grid = [number, number]
@@ -37,12 +53,23 @@ export interface Location {
   approximate?: boolean
   /** Where the picture of its map marker is, for a Skyrim Settlement or Landmark that has one. */
   icon?: string
+  /** Landmarks only: the type of its map marker, named after the marker's symbol, such as `cave`. */
+  type?: string
+  /** Interior Entrances into another World only: that World and where its door brings the player. */
+  to?: WorldLink
+}
+
+/** A place in another World of the Game: its id, and a position in its Cells. */
+export interface WorldLink {
+  world: string
+  x: number
+  y: number
 }
 
 interface LocationsFile {
   settlements: { name: string; ru?: string; x: number; y: number; cells: Grid[]; icon?: string }[]
-  landmarks?: { name: string; ru?: string; x: number; y: number; icon?: string }[]
-  entrances: { name: string; ru?: string; x: number; y: number }[]
+  landmarks?: { name: string; ru?: string; x: number; y: number; icon?: string; type?: string }[]
+  entrances: { name: string; ru?: string; x: number; y: number; to?: WorldLink }[]
   regions: { id: string; name: string; ru?: string; color: string; x: number; y: number; cells: Grid[]; continues?: boolean; approximate?: boolean }[]
   renamed: Grid[]
   cleared?: Grid[]
@@ -115,6 +142,7 @@ export async function loadLocations(manifest: Manifest): Promise<MapLocations> {
         y: l.y,
         size: 0,
         icon: l.icon && `${manifest.root}${l.icon}`,
+        type: l.type,
       })
     }
     for (const e of file.entrances) {

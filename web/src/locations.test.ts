@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { setLang } from './i18n'
-import { kindName, kindPlural, loadLocations, localize } from './locations'
+import { kindName, kindPlural, loadLocations, localize, placeKind } from './locations'
 import { fakeFetch, location, manifest, pluginSet } from './test-helpers'
 
 afterEach(() => {
@@ -49,7 +49,7 @@ describe('loadLocations', () => {
         'locations/skyrim.json': {
           settlements: [{ name: 'Whiterun', x: 3.5, y: -1.2, cells: [[3, -2]], icon: 'icons/whiteruncapitol.svg' }],
           landmarks: [
-            { name: 'Bleak Falls Barrow', ru: 'Ветреный пик', x: 1.2, y: 2.7, icon: 'icons/nordicruin.svg' },
+            { name: 'Bleak Falls Barrow', ru: 'Ветреный пик', x: 1.2, y: 2.7, icon: 'icons/nordicruin.svg', type: 'nordicruin' },
             { name: 'Odd Place', x: 0, y: 0 },
           ],
           entrances: [],
@@ -67,6 +67,7 @@ describe('loadLocations', () => {
       ['skyrim:r:3,-2:Whiterun Hold', 'region', undefined],
     ])
     expect(all[1].ru).toBe('Ветреный пик')
+    expect(all[1].type).toBe('nordicruin')
   })
 
   it('keeps a Region that a later set extends as an area only', async () => {
@@ -104,5 +105,18 @@ describe('names of kinds and Locations', () => {
     const places = [location('settlement', 'Balmora', 0, 0, { ru: 'Балмора' }), location('settlement', 'Pelagiad', 0, 0)]
     localize(places)
     expect(places.map((place) => place.name)).toEqual(['Балмора', 'Pelagiad'])
+  })
+
+  it('name a Landmark by the type of its map marker, every castle as one, and fall back to the kind', () => {
+    const places = [
+      location('landmark', 'Bleak Falls Barrow', 0, 0, { type: 'nordicruin' }),
+      location('landmark', 'Dragonsreach', 0, 0, { type: 'whiteruncastle' }),
+      location('landmark', 'Weynon Stones', 0, 0, { type: 'landmark' }),
+      location('landmark', 'Odd Place', 0, 0),
+      location('entrance', 'Jorrvaskr', 0, 0),
+    ]
+    expect(places.map(placeKind)).toEqual(['Nordic Ruin', 'Castle', 'Landmark', 'Landmark', 'Interior Entrance'])
+    setLang('ru')
+    expect(places.map(placeKind)).toEqual(['Нордские руины', 'Замок', 'Ориентир', 'Ориентир', 'Вход в помещение'])
   })
 })
