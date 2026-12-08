@@ -62,7 +62,8 @@ fn save(dir: &TempDir, name: &str, masters: &[&str], groups: &[Vec<u8>]) -> Path
 }
 
 fn save_texture(dir: &TempDir, name: &str, color: [u8; 3]) {
-    let path = dir.join(format!("textures\\{name}"));
+    // `name` is a path as the game writes it, with backslashes: made into folders here.
+    let path = name.split('\\').fold(dir.join("textures"), |path, part| path.join(part));
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     let pixels: Vec<u8> = (0..16).flat_map(|_| [color[0], color[1], color[2], 255]).collect();
     fs::write(path, dds_rgba(4, 4, &pixels)).unwrap();
