@@ -34,6 +34,10 @@ oaab_data = 'D:\Mods\OAAB_Data\00 Core'
 azurian_isles = 'D:\Mods\MD_Azurian Isles\00 Core'
 chaos_heart = 'D:\Mods\Chaos Heart\Data Files'
 
+# Data folders of the Games other than Morrowind, by the name of their config in games/.
+[games]
+skyrim = 'D:\SteamLibrary\steamapps\common\Skyrim Special Edition\Data'
+
 # Optional and not read by the build: where the downloaded archives are, as a note to yourself.
 [mod_archives]
 tamriel_data = 'D:\Downloads\Tamriel Data.7z'

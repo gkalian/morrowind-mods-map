@@ -20,7 +20,7 @@ export interface Legend {
   sync(): void
 }
 
-const LIST_ORDER: Kind[] = ['settlement', 'region', 'entrance']
+const LIST_ORDER: Kind[] = ['settlement', 'landmark', 'region', 'entrance']
 
 function checkbox(label: string, read: () => boolean, write: (on: boolean) => void): { row: HTMLLabelElement; sync: () => void } {
   const row = document.createElement('label')
@@ -133,6 +133,10 @@ export function createLegend(
   show.className = 'legend-show'
   const options = [
     checkbox(t('showSettlements'), () => shown.kinds.settlement, (on) => (shown.kinds.settlement = on)),
+    // Only Skyrim has Landmarks.
+    ...(locations.some((location) => location.kind === 'landmark')
+      ? [checkbox(t('showLandmarks'), () => shown.kinds.landmark, (on) => (shown.kinds.landmark = on))]
+      : []),
     checkbox(t('showEntrances'), () => shown.kinds.entrance, (on) => (shown.kinds.entrance = on)),
     checkbox(t('showRegionNames'), () => shown.kinds.region, (on) => (shown.kinds.region = on)),
     checkbox(t('showRegionColours'), () => shown.regionColours, (on) => (shown.regionColours = on)),

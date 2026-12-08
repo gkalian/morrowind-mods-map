@@ -15,7 +15,7 @@ const places = [
 ]
 
 function open(extra: { transport?: TransportData | null; failed?: boolean; intervention?: HTMLElement } = {}) {
-  const shown: Shown = { sets: new Set(['morrowind']), kinds: { settlement: true, entrance: false, region: true }, regionColours: false, cellGrid: false, transport: new Set() }
+  const shown: Shown = { sets: new Set(['morrowind']), kinds: { settlement: true, landmark: true, entrance: false, region: true }, regionColours: false, cellGrid: false, transport: new Set() }
   const onChange = vi.fn()
   const onPick = vi.fn()
   const legend = createLegend([morrowind, tr], places, shown, onChange, onPick, extra.transport ?? null, extra.failed ?? false, undefined, extra.intervention)
@@ -50,7 +50,7 @@ describe('the legend', () => {
 
   it('shows a Replacement Set alone, and lets the Base Set be switched back on', () => {
     const overhaul = pluginSet('overhaul', { name: 'Overhaul', replaces: ['morrowind'] })
-    const shown: Shown = { sets: new Set(['morrowind', 'tr']), kinds: { settlement: true, entrance: true, region: true }, regionColours: false, cellGrid: false, transport: new Set() }
+    const shown: Shown = { sets: new Set(['morrowind', 'tr']), kinds: { settlement: true, landmark: true, entrance: true, region: true }, regionColours: false, cellGrid: false, transport: new Set() }
     const onChange = vi.fn()
     const element = createLegend([morrowind, tr, overhaul], places, shown, onChange, vi.fn(), null, false).element
     const toggles = [...element.querySelectorAll<HTMLInputElement>('.legend-set > input')]
@@ -85,6 +85,17 @@ describe('the legend', () => {
     shown.sets.add('tr')
     legend.sync()
     expect([options[3].checked, element.querySelectorAll<HTMLInputElement>('.legend-set > input')[1].checked]).toEqual([true, true])
+  })
+
+  it('offers to switch Landmarks off only where there are some', () => {
+    const labels = (element: HTMLElement) => [...element.querySelectorAll('.legend-show span')].map((span) => span.textContent)
+    expect(labels(open().element)).not.toContain('Landmarks')
+    const shown: Shown = { sets: new Set(['morrowind']), kinds: { settlement: true, landmark: true, entrance: true, region: true }, regionColours: false, cellGrid: false, transport: new Set() }
+    const withLandmarks = [...places, location('landmark', 'Bleak Falls Barrow', 0, 0, { set: morrowind })]
+    const { element } = createLegend([morrowind], withLandmarks, shown, vi.fn(), vi.fn(), null, false)
+    const option = [...element.querySelectorAll<HTMLLabelElement>('.legend-show label')].find((row) => row.textContent === 'Landmarks')!
+    change(option.querySelector('input')!)
+    expect(shown.kinds.landmark).toBe(false)
   })
 
   it('adds the transport filters, the intervention block and a notice when transport failed', () => {

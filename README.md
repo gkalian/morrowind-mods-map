@@ -42,6 +42,8 @@ Copy `paths.example.toml` to `paths.local.toml` in the repository root and put y
 
 Each mod path is the folder that holds the mod's `.esm` files and its `Textures` and `Meshes` folders. The plugin files that are read, and the mod versions shown on the map, are listed in `games/morrowind.toml`. To leave a mod out, delete its `[[set]]` block there and its id from `backdrop_for` of the Tamriel set; a plugin that is listed but not found stops the build.
 
+Skyrim Special Edition is built with `--game skyrim` from `games/skyrim.toml`; its `Data` folder goes under `[games]` in `paths.local.toml`, as in `paths.example.toml`.
+
 A set with `replaces` is a Replacement Set, such as Chaos Heart: it is built as one world from the plugins and archives of the sets it names and then its own, and the Map shows it instead of every other set. Its `language = "ru"` says that its plugins name things in Russian; the Map then gives the English name of the game where there is one.
 
 ### Russian names (optional)

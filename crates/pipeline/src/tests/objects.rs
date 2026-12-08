@@ -120,7 +120,7 @@ fn tells_markers_by_their_file_name() {
 fn keeps_ever_smaller_copies_of_a_texture() {
     let data = Data::new();
     texture(data.dir.path(), "textures\\tx_odd.tga", [9, 9, 9, 255], 3);
-    let image = read_image(&Assets::new(vec![data.dir.path().to_path_buf()]), "tx_odd.tga").unwrap();
+    let image = mipmapped(Assets::new(vec![data.dir.path().to_path_buf()]).load_image("tx_odd.tga").unwrap());
     assert_eq!(image.levels.iter().map(|level| (level.width, level.height)).collect::<Vec<_>>(), vec![(4, 4), (2, 2), (1, 1)]);
     assert_eq!(image.levels[2].pixels[0], [9, 9, 9, 255]);
 }

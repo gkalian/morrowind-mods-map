@@ -1,0 +1,714 @@
+//! Skyrim's Terrain: the landscape and the objects of one World with its Overlay Worlds, read
+//! through the `tes5` crate (ADR 0005).
+
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+use anyhow::{anyhow, Context, Result};
+use image::imageops::FilterType;
+use image::RgbaImage;
+use rayon::prelude::*;
+use tes3::land::Grid;
+use tes3::models;
+use tes3::nif::glam::Vec3;
+use tes5::bsa::Archive;
+use encoding_rs::{Encoding, WINDOWS_1251, WINDOWS_1252};
+use tes5::plugin::{FormId, Header, Plugin, Tag, Text, DELETED};
+use tes5::records::{self, cell_grid, QUARTER_VERTS, VERTS};
+use tes5::strings::{self, Strings};
+
+mod icons;
+mod locations;
+
+use crate::config::{find_file, LocalPaths, PluginSet, SetsFile};
+use crate::objects::{Objects, Placement};
+use crate::render::{shade, Ground, Surface};
+use crate::{bounds_of, manifest_set, render_terrain, write_locations, write_manifest, Manifest, ManifestSet};
+
+/// Side of a Cell in game units.
+pub const CELL_SIZE: f32 = records::CELL_SIZE;
+/// How many times a landscape texture repeats along the side of a quarter of a Cell.
+const TEXTURE_REPEATS: f32 = 6.0;
+/// The texture of a quarter whose landscape names none.
+const DEFAULT_TEXTURE: &str = "landscape\\dirt02.dds";
+/// Record flag of a reference that the game shows only once a quest enables it.
+const INITIALLY_DISABLED: u32 = 0x800;
+/// A water height of a Cell beyond this is a placeholder for "the World's own".
+const NO_WATER_HEIGHT: f32 = 1.0e6;
+
+/// Records of the kinds that can be placed in a World and have a model of their own.
+const PLACEABLE: [Tag; 10] = [*b"STAT", *b"MSTT", *b"TREE", *b"FLOR", *b"FURN", *b"DOOR", *b"ACTI", *b"CONT", *b"LIGH", *b"SCOL"];
+
+/// Reads files the way the game does: loose files first, then archives, later ones first.
+pub struct Assets {
+    dirs: Vec<PathBuf>,
+    archives: Vec<Archive>,
+}
+
+impl Assets {
+    pub fn new(dirs: Vec<PathBuf>) -> Self {
+        Self { dirs, archives: Vec::new() }
+    }
+
+    pub fn add_archive(&mut self, path: &Path) -> Result<()> {
+        let archive = Archive::open(path).map_err(|error| anyhow!("opening {}: {error}", path.display()))?;
+        self.archives.push(archive);
+        Ok(())
+    }
+
+    /// A file by its path inside the data folder, such as `meshes\x\y.nif`, in any case.
+    pub fn read(&self, relative: &str) -> Option<Vec<u8>> {
+        let relative = relative.replace('/', "\\").to_ascii_lowercase();
+        for dir in &self.dirs {
+            if let Ok(bytes) = fs::read(dir.join(&relative)) {
+                return Some(bytes);
+            }
+        }
+        self.archives.iter().rev().find_map(|archive| archive.read(&relative).ok().flatten())
+    }
+
+    /// A texture by the name a record or a model gives it, with or without `textures\`.
+    pub fn texture(&self, name: &str) -> Option<RgbaImage> {
+        let name = name.replace('/', "\\").to_ascii_lowercase();
+        let name = name.strip_prefix("textures\\").unwrap_or(&name);
+        let image = tes5::dds::decode(&self.read(&format!("textures\\{name}"))?).ok()?;
+        RgbaImage::from_raw(image.width, image.height, image.pixels)
+    }
+
+    /// The surfaces of a model by its path under `meshes\`, as the renderer takes them. Effects,
+    /// such as glows and mist, and surfaces without a texture are left out.
+    pub fn model(&self, mesh: &str) -> Option<Vec<models::Shape>> {
+        let nif = tes5::nif::Nif::from_bytes(&self.read(&format!("meshes\\{mesh}"))?).ok()?;
+        let shapes = nif
+            .shapes()
+            .into_iter()
+            .filter(|shape| !shape.effect && shape.texture.is_some() && !faded_out(&shape.colors))
+            .map(|shape| models::Shape {
+                positions: shape.positions.into_iter().map(Vec3::from).collect(),
+                normals: shape.normals.into_iter().map(Vec3::from).collect(),
+                uvs: shape.uvs,
+                colors: shape.colors.into_iter().map(|[r, g, b, _]| [r, g, b]).collect(),
+                triangles: shape.triangles,
+                texture: shape.texture.map(|name| name.replace('/', "\\").to_ascii_lowercase()),
+                cutout: shape.cutout.is_some(),
+            })
+            .collect();
+        Some(shapes)
+    }
+}
+
+/// Whether the vertex colours of a surface make all of it transparent. Rocks and mountains carry
+/// such skirts of snow or dirt: the game only uses them to blend into the landscape around.
+fn faded_out(colors: &[[f32; 4]]) -> bool {
+    !colors.is_empty() && colors.iter().all(|color| color[3] < 0.05)
+}
+
+/// A landscape texture shrunk to the size it is drawn at.
+struct Texture {
+    side: usize,
+    pixels: Vec<[f32; 3]>,
+}
+
+/// The textures of a quarter of a Cell, as indices into `Land::textures`.
+#[derive(Debug, Clone, PartialEq)]
+struct Quarter {
+    base: u16,
+    /// Textures laid over the base, lowest first, with how much of each shows at each sample.
+    layers: Vec<(u16, Box<[[u8; QUARTER_VERTS]; QUARTER_VERTS]>)>,
+}
+
+struct Cell {
+    heights: Box<[[f32; VERTS]; VERTS]>,
+    normals: Option<Box<[[[i8; 3]; VERTS]; VERTS]>>,
+    colors: Option<Box<[[[u8; 3]; VERTS]; VERTS]>>,
+    /// South-west, south-east, north-west, north-east.
+    quarters: [Quarter; 4],
+}
+
+/// The landscape of a World, with that of its Overlay Worlds where they have their own.
+pub struct Land {
+    cells: HashMap<Grid, Cell>,
+    textures: Vec<Texture>,
+    /// Height of the water surface by Cell; the World's own where a Cell does not set it.
+    water: HashMap<Grid, f32>,
+    world_water: Option<f32>,
+    pub missing_textures: Vec<String>,
+}
+
+impl Land {
+    /// The Cells with landscape.
+    pub fn cells(&self) -> Vec<Grid> {
+        let mut cells: Vec<Grid> = self.cells.keys().copied().collect();
+        cells.sort_unstable();
+        cells
+    }
+}
+
+impl Ground for Land {
+    fn paint(&self, grid: Grid, n: usize) -> (Vec<[f32; 3]>, Vec<f32>) {
+        let cell = &self.cells[&grid];
+        let mut land = vec![[0.0f32; 3]; n * n];
+        let mut heights = vec![0.0f32; n * n];
+        let sample = |texture: u16, u: f32, v: f32| {
+            let texture = &self.textures[texture as usize];
+            // Image rows run from the top, southwards.
+            let column = ((u * 2.0 * TEXTURE_REPEATS).fract() * texture.side as f32) as usize;
+            let row = ((1.0 - (v * 2.0 * TEXTURE_REPEATS).fract()) * texture.side as f32) as usize;
+            texture.pixels[row.min(texture.side - 1) * texture.side + column.min(texture.side - 1)]
+        };
+        for py in 0..n {
+            for px in 0..n {
+                let u = (px as f32 + 0.5) / n as f32;
+                let v = 1.0 - (py as f32 + 0.5) / n as f32;
+                let (east, north) = (usize::from(u >= 0.5), usize::from(v >= 0.5));
+                let quarter = &cell.quarters[north * 2 + east];
+                let mut color = sample(quarter.base, u, v);
+                if !quarter.layers.is_empty() {
+                    let within = Surface::at(QUARTER_VERTS, u * 2.0 - east as f32, v * 2.0 - north as f32);
+                    for (texture, opacity) in &quarter.layers {
+                        let alpha = within.lerp(|j, i| f32::from(opacity[j][i])) / 255.0;
+                        if alpha > 0.0 {
+                            let over = sample(*texture, u, v);
+                            for c in 0..3 {
+                                color[c] += (over[c] - color[c]) * alpha;
+                            }
+                        }
+                    }
+                }
+
+                let surface = Surface::at(VERTS, u, v);
+                if let Some(colors) = &cell.colors {
+                    for c in 0..3 {
+                        color[c] *= surface.lerp(|j, i| f32::from(colors[j][i][c])) / 255.0;
+                    }
+                }
+                let light = match &cell.normals {
+                    Some(normals) => shade([0, 1, 2].map(|c| surface.lerp(|j, i| f32::from(normals[j][i][c])))),
+                    None => 1.0,
+                };
+                let at = py * n + px;
+                for c in 0..3 {
+                    land[at][c] = (color[c] * light).min(255.0);
+                }
+                heights[at] = surface.lerp(|j, i| cell.heights[j][i]);
+            }
+        }
+        (land, heights)
+    }
+
+    fn water_level(&self, grid: Grid) -> Option<f32> {
+        self.water.get(&grid).copied().or(self.world_water)
+    }
+}
+
+/// What the plugins of a set say about the World the Map shows.
+pub struct Loaded {
+    pub land: Land,
+    pub placements: Vec<Placement>,
+    /// The named map markers of the World and its Overlay Worlds, in no set order.
+    pub markers: Vec<Marker>,
+    /// The doors of the World and its Overlay Worlds into interiors and other Worlds.
+    pub doors: Vec<Door>,
+}
+
+/// A name as players see it: in English and, where the game has one, in Russian.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Names {
+    pub en: String,
+    pub ru: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Marker {
+    pub names: Names,
+    /// The marker type, which picks its icon.
+    pub kind: u16,
+    pub position: [f32; 3],
+}
+
+/// A door that leads out of the World the Map shows, named after where it leads.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Door {
+    pub names: Names,
+    pub position: [f32; 3],
+}
+
+/// Where a door stands: in a World, or in an interior Cell, by global ID.
+#[derive(Clone, Copy)]
+enum DoorPlace {
+    World(GlobalId),
+    Interior(GlobalId),
+}
+
+/// The strings files of a localized plugin, where the game has them.
+#[derive(Default)]
+struct PluginStrings {
+    english: Option<Strings>,
+    russian: Option<Strings>,
+}
+
+impl PluginStrings {
+    fn load(plugin: &str, assets: &Assets) -> Self {
+        let read = |language: &str| {
+            let bytes = assets.read(&strings::file_name(plugin, language, "strings"))?;
+            Strings::from_bytes(&bytes, strings::Kind::Plain).ok()
+        };
+        Self { english: read("english"), russian: read("russian") }
+    }
+
+    /// The names a text shows. A name only the Russian strings have is its English name too.
+    fn names(&self, text: Text) -> Option<Names> {
+        let (en, ru) = match text {
+            Text::Inline(bytes) => (Some(decode(bytes, WINDOWS_1252)), None),
+            Text::Id(id) => (
+                self.english.as_ref().and_then(|strings| strings.get(id)).map(|bytes| decode(bytes, WINDOWS_1252)),
+                self.russian.as_ref().and_then(|strings| strings.get(id)).map(|bytes| decode(bytes, WINDOWS_1251)),
+            ),
+        };
+        let ru = ru.filter(|ru| !ru.is_empty());
+        let en = en.filter(|en| !en.is_empty()).or_else(|| ru.clone())?;
+        let ru = ru.filter(|ru| *ru != en);
+        Some(Names { en, ru })
+    }
+}
+
+/// Text of the strings files or of a plugin: UTF-8 in Skyrim Special Edition, the Windows code
+/// page of its language in older files.
+fn decode(bytes: &[u8], legacy: &'static Encoding) -> String {
+    let text = match std::str::from_utf8(bytes) {
+        Ok(text) => text.to_string(),
+        Err(_) => legacy.decode_without_bom_handling(bytes).0.into_owned(),
+    };
+    text.trim().to_string()
+}
+
+/// A record's ID in one numbering across the whole load order: the load order position of the
+/// plugin that defined it, then its number there.
+type GlobalId = u32;
+
+/// A Cell of a wanted World, by its global ID.
+#[derive(Clone, Copy)]
+struct CellInfo {
+    grid: Grid,
+    overlay: bool,
+}
+
+/// Collects the records of the plugins, later plugins overriding earlier ones.
+#[derive(Default)]
+struct Reader {
+    /// Lower-case file names of the plugins read so far, in load order.
+    files: Vec<String>,
+    /// Wanted Worlds by global ID: whether each is an Overlay World.
+    worlds: HashMap<GlobalId, bool>,
+    world_water: Option<f32>,
+    cells: HashMap<GlobalId, CellInfo>,
+    water: HashMap<Grid, f32>,
+    main_land: HashMap<Grid, records::Land>,
+    overlay_land: HashMap<Grid, records::Land>,
+    /// Landscape texture to its texture set.
+    landscape_textures: HashMap<GlobalId, GlobalId>,
+    /// Texture set to its colour texture.
+    texture_sets: HashMap<GlobalId, String>,
+    /// Placeable record to its model under `meshes\`, in lower case.
+    models: HashMap<GlobalId, String>,
+    references: HashMap<GlobalId, (GlobalId, records::Reference)>,
+    /// Names of every World.
+    world_names: HashMap<GlobalId, Names>,
+    /// Names of the interior Cells.
+    interiors: HashMap<GlobalId, Names>,
+    /// Where each door that leads somewhere stands, in any World or interior.
+    door_places: HashMap<GlobalId, DoorPlace>,
+    /// The doors of the wanted Worlds: where each stands and the door on its other side.
+    teleports: HashMap<GlobalId, ([f32; 3], GlobalId)>,
+    markers: HashMap<GlobalId, Marker>,
+    /// The references and actors that a quest enables later, anywhere.
+    disabled: HashSet<GlobalId>,
+    /// The references of the wanted Worlds that are enabled with another: the other, and
+    /// whether they are enabled when it is disabled.
+    parents: HashMap<GlobalId, (GlobalId, bool)>,
+}
+
+impl Reader {
+    /// The global ID of `id` as written in the plugin at `own` in the load order.
+    fn global(&self, header: &Header, own: usize, id: FormId) -> Option<GlobalId> {
+        let owner = match header.masters.get(id.file()) {
+            Some(master) => self.files.iter().position(|file| file.eq_ignore_ascii_case(master))?,
+            None => own,
+        };
+        Some(((owner as u32) << 24) | id.object())
+    }
+
+    fn read_plugin(&mut self, path: &Path, world: &str, overlay: &[String], assets: &Assets) -> Result<()> {
+        let plugin = Plugin::from_path(path).map_err(|error| anyhow!("{error}"))?;
+        let own = self.files.len();
+        let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default().to_ascii_lowercase();
+        let header = &plugin.header;
+        let localized = header.is_localized();
+        // A localized plugin keeps the names it gives in strings files of its own.
+        let strings = if localized { PluginStrings::load(&name, assets) } else { PluginStrings::default() };
+        self.files.push(name);
+        let mut kinds: Vec<Tag> = vec![*b"WRLD", *b"CELL", *b"LTEX", *b"TXST"];
+        kinds.extend(PLACEABLE);
+        for located in plugin.records_of(&kinds) {
+            let located = located.map_err(|error| anyhow!("{}: {error}", path.display()))?;
+            let record = &located.record;
+            let Some(id) = self.global(header, own, record.id) else { continue };
+            let fields = record.fields().map_err(|error| anyhow!("{}: {error}", path.display()))?;
+            // The World and the Cell the record is in, if they are wanted.
+            let in_world = located.world.and_then(|world| self.global(header, own, world)).and_then(|world| self.worlds.get(&world).copied());
+            if matches!(&record.kind, b"REFR" | b"ACHR") {
+                if record.flags & (DELETED | INITIALLY_DISABLED) != 0 {
+                    self.disabled.insert(id);
+                } else {
+                    self.disabled.remove(&id);
+                }
+            }
+            match &record.kind {
+                b"WRLD" => {
+                    match fields.text(b"FULL", localized).and_then(|text| strings.names(text)) {
+                        Some(names) => self.world_names.insert(id, names),
+                        None => self.world_names.remove(&id),
+                    };
+                    let editor_id = fields.editor_id().unwrap_or_default();
+                    let main = editor_id.eq_ignore_ascii_case(world);
+                    if main || overlay.iter().any(|name| name.eq_ignore_ascii_case(&editor_id)) {
+                        self.worlds.insert(id, !main);
+                    }
+                    if main {
+                        if let Some(water) = fields.get(b"DNAM").and_then(|data| data.get(4..8)) {
+                            self.world_water = Some(f32::from_le_bytes(water.try_into().unwrap()));
+                        }
+                    }
+                }
+                b"CELL" => {
+                    if located.world.is_none() {
+                        match fields.text(b"FULL", localized).and_then(|text| strings.names(text)) {
+                            Some(names) if record.flags & DELETED == 0 => self.interiors.insert(id, names),
+                            _ => self.interiors.remove(&id),
+                        };
+                        continue;
+                    }
+                    let Some(overlay) = in_world else { continue };
+                    let Some(grid) = cell_grid(&fields) else { continue };
+                    self.cells.insert(id, CellInfo { grid, overlay });
+                    let height = fields.get(b"XCLW").and_then(|data| data.get(..4)).map(|data| f32::from_le_bytes(data.try_into().unwrap()));
+                    match height {
+                        Some(height) if !overlay && height.abs() < NO_WATER_HEIGHT => {
+                            self.water.insert(grid, height);
+                        }
+                        _ => {}
+                    }
+                }
+                b"LAND" => {
+                    let Some(cell) = located.cell.and_then(|cell| self.global(header, own, cell)) else { continue };
+                    let Some(&CellInfo { grid, overlay }) = self.cells.get(&cell) else { continue };
+                    let land = if record.flags & DELETED != 0 {
+                        None
+                    } else {
+                        let mut land = records::Land::decode(&fields).map_err(|error| anyhow!("{}: LAND {:08X}: {error}", path.display(), record.id.0))?;
+                        // Texture IDs become global ones here, while the plugin's masters are known.
+                        for quarter in &mut land.quarters {
+                            quarter.base = quarter.base.and_then(|texture| self.global(header, own, texture)).map(FormId);
+                            for layer in &mut quarter.layers {
+                                layer.texture = FormId(self.global(header, own, layer.texture).unwrap_or(0));
+                            }
+                        }
+                        land.heights.is_some().then_some(land)
+                    };
+                    let lands = if overlay { &mut self.overlay_land } else { &mut self.main_land };
+                    match land {
+                        Some(land) => lands.insert(grid, land),
+                        None => lands.remove(&grid),
+                    };
+                }
+                b"LTEX" => {
+                    if let Some(set) = fields.form_id(b"TNAM").and_then(|set| self.global(header, own, set)) {
+                        self.landscape_textures.insert(id, set);
+                    }
+                }
+                b"TXST" => {
+                    if let Some(color) = records::texture_set(&fields).into_iter().next().filter(|name| !name.is_empty()) {
+                        self.texture_sets.insert(id, color);
+                    }
+                }
+                b"REFR" => {
+                    // Doors anywhere: where the doors of the wanted Worlds lead.
+                    if fields.get(b"XTEL").is_some() {
+                        let place = match located.world.and_then(|world| self.global(header, own, world)) {
+                            Some(world) => Some(DoorPlace::World(world)),
+                            None => located.cell.and_then(|cell| self.global(header, own, cell)).map(DoorPlace::Interior),
+                        };
+                        match place {
+                            Some(place) if record.flags & DELETED == 0 => self.door_places.insert(id, place),
+                            _ => self.door_places.remove(&id),
+                        };
+                    }
+                    if in_world.is_none() {
+                        continue;
+                    }
+                    // What a quest enables later is not there when the game starts.
+                    if record.flags & (DELETED | INITIALLY_DISABLED) != 0 {
+                        self.references.remove(&id);
+                        self.markers.remove(&id);
+                        self.teleports.remove(&id);
+                        continue;
+                    }
+                    let reference = records::Reference::decode(&fields, localized).map_err(|error| anyhow!("{}: REFR {:08X}: {error}", path.display(), record.id.0))?;
+                    let marker = reference.marker.as_ref().and_then(|marker| {
+                        let text = match marker.name.as_ref()? {
+                            records::Name::Inline(bytes) => Text::Inline(bytes),
+                            records::Name::Id(id) => Text::Id(*id),
+                        };
+                        Some(Marker { names: strings.names(text)?, kind: marker.kind, position: reference.position })
+                    });
+                    match marker {
+                        Some(marker) => self.markers.insert(id, marker),
+                        None => self.markers.remove(&id),
+                    };
+                    match reference.parent.and_then(|parent| Some((self.global(header, own, parent.reference)?, parent.opposite))) {
+                        Some(parent) => self.parents.insert(id, parent),
+                        None => self.parents.remove(&id),
+                    };
+                    match reference.teleport.and_then(|teleport| self.global(header, own, teleport.door)) {
+                        Some(door) => self.teleports.insert(id, (reference.position, door)),
+                        None => self.teleports.remove(&id),
+                    };
+                    let Some(base) = self.global(header, own, reference.base) else { continue };
+                    self.references.insert(id, (base, reference));
+                }
+                kind if PLACEABLE.contains(kind) => match records::model(&fields) {
+                    Some(model) => {
+                        self.models.insert(id, model.replace('/', "\\").to_ascii_lowercase());
+                    }
+                    None => {
+                        self.models.remove(&id);
+                    }
+                },
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn finish(self, assets: &Assets, texture_pixels: u32) -> Loaded {
+        let doors = self.doors();
+        let markers = self.markers.iter().filter(|(id, _)| self.shown(**id)).map(|(_, marker)| marker.clone()).collect();
+        let Reader { main_land, overlay_land, landscape_textures, texture_sets, models, references, water, world_water, .. } = self;
+        // The colour texture of each landscape texture used, by its file.
+        let mut names: Vec<String> = vec![DEFAULT_TEXTURE.to_string()];
+        let mut index_of: HashMap<String, u16> = HashMap::from([(DEFAULT_TEXTURE.to_string(), 0)]);
+        let mut texture = |id: Option<FormId>| -> u16 {
+            let name = id
+                .and_then(|id| landscape_textures.get(&id.0))
+                .and_then(|set| texture_sets.get(set))
+                .map(|name| name.to_ascii_lowercase());
+            let Some(name) = name else { return 0 };
+            *index_of.entry(name.clone()).or_insert_with(|| {
+                names.push(name);
+                (names.len() - 1) as u16
+            })
+        };
+
+        let mut cells: HashMap<Grid, Cell> = HashMap::new();
+        for (grid, land) in main_land.into_iter().chain(overlay_land) {
+            let quarters = land.quarters.map(|quarter| Quarter {
+                base: texture(quarter.base),
+                layers: quarter
+                    .layers
+                    .into_iter()
+                    .map(|layer| {
+                        let opacity = Box::new(layer.opacity.map(|row| row.map(|value| (value.clamp(0.0, 1.0) * 255.0).round() as u8)));
+                        (texture(Some(layer.texture)), opacity)
+                    })
+                    .collect(),
+            });
+            let heights = land.heights.expect("only landscape with heights is kept");
+            cells.insert(grid, Cell { heights, normals: land.normals, colors: land.colors, quarters });
+        }
+
+        let side = (texture_pixels as f32 / 2.0 / TEXTURE_REPEATS).ceil().max(1.0) as u32;
+        let side = side.next_power_of_two();
+        let loaded: Vec<Option<Texture>> = names
+            .par_iter()
+            .map(|name| {
+                let image = assets.texture(name)?;
+                let small = image::imageops::resize(&image, side, side, FilterType::Triangle);
+                Some(Texture { side: side as usize, pixels: small.pixels().map(|p| [p[0], p[1], p[2]].map(f32::from)).collect() })
+            })
+            .collect();
+        let mut missing_textures = Vec::new();
+        let textures = names
+            .iter()
+            .zip(loaded)
+            .map(|(name, texture)| {
+                texture.unwrap_or_else(|| {
+                    missing_textures.push(name.clone());
+                    Texture { side: 1, pixels: vec![[128.0; 3]] }
+                })
+            })
+            .collect();
+
+        let mut placements: Vec<Placement> = references
+            .into_values()
+            .filter_map(|(base, reference)| {
+                let mesh = models.get(&base)?;
+                Some(Placement { mesh: mesh.clone(), position: reference.position, rotation: reference.rotation, scale: reference.scale })
+            })
+            .collect();
+        // The order of a hash map changes from run to run; the tiles should not.
+        placements.sort_by(|a, b| a.position.partial_cmp(&b.position).unwrap_or(std::cmp::Ordering::Equal).then_with(|| a.mesh.cmp(&b.mesh)));
+
+        Loaded { land: Land { cells, textures, water, world_water, missing_textures }, placements, markers, doors }
+    }
+
+    /// Whether a reference of the wanted Worlds is there when the game starts, as far as the
+    /// reference it is enabled with says: it is when that one is, or when it is not if it says so.
+    fn shown(&self, id: GlobalId) -> bool {
+        match self.parents.get(&id) {
+            Some(&(parent, opposite)) => self.disabled.contains(&parent) == opposite,
+            None => true,
+        }
+    }
+
+    /// The doors of the wanted Worlds that lead into interiors or other Worlds, named after the
+    /// place they lead to. Doors between the World and its Overlay Worlds, such as city gates,
+    /// lead nowhere the Map does not show.
+    fn doors(&self) -> Vec<Door> {
+        self.teleports
+            .iter()
+            .filter(|(id, _)| self.shown(**id))
+            .filter_map(|(_, &(position, other))| {
+                let names = match *self.door_places.get(&other)? {
+                    DoorPlace::Interior(cell) => self.interiors.get(&cell)?,
+                    DoorPlace::World(world) if self.worlds.contains_key(&world) => return None,
+                    DoorPlace::World(world) => self.world_names.get(&world)?,
+                };
+                Some(Door { names: names.clone(), position })
+            })
+            .collect()
+    }
+}
+
+/// Reads the landscape and the placed objects of `world` and of its Overlay Worlds from the
+/// plugins, in load order. Each landscape texture is kept at a size fit for `cell_pixels`.
+pub fn load(plugins: &[PathBuf], world: &str, overlay: &[String], assets: &Assets, cell_pixels: u32) -> Result<Loaded> {
+    let mut reader = Reader::default();
+    for path in plugins {
+        reader.read_plugin(path, world, overlay, assets)?;
+        println!(
+            "  {}: {} cells with landscape, {} in Overlay Worlds, {} references, {} map markers so far",
+            path.display(),
+            reader.main_land.len(),
+            reader.overlay_land.len(),
+            reader.references.len(),
+            reader.markers.len()
+        );
+    }
+    if !reader.worlds.values().any(|&overlay| !overlay) {
+        return Err(anyhow!("no plugin defines the World {world}"));
+    }
+    Ok(reader.finish(assets, cell_pixels))
+}
+
+/// Builds the Terrain of a Game of the `tes5` format: one World with its Overlay Worlds.
+pub fn build(game: &str, out: &Path, sets: &SetsFile, paths: &LocalPaths, locations_only: bool, only: &[String], in_area: impl Fn(&Grid) -> bool) -> Result<()> {
+    let total = Instant::now();
+    let world = sets.world.as_deref().context("the Game names no world")?;
+    let dirs = vec![paths.game_dir(game)?];
+    println!("{} Plugin Sets of the World {world}, {} pixels per Cell, zoom {}..{}", sets.sets.len(), sets.cell_pixels, sets.min_zoom, sets.max_zoom());
+    println!("data files: {}", dirs[0].display());
+
+    let mut assets = Assets::new(dirs.clone());
+    for archive in sets.sets.iter().flat_map(|set| &set.archives) {
+        let path = find_file(&dirs, archive)?;
+        println!("archive: {}", path.display());
+        assets.add_archive(&path)?;
+    }
+
+    // The icons of the map markers, by marker type.
+    let icons = match assets.read("interface\\map.swf") {
+        Some(movie) => icons::marker_icons(&movie)?,
+        None => {
+            println!("warning: no interface\\map.swf in the archives: map markers have no icons");
+            Vec::new()
+        }
+    };
+    let mut icons_used = HashSet::new();
+    let mut seen = HashSet::new();
+
+    let manifest = Manifest {
+        build: SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs(),
+        cell_size: sets.format.cell_size(),
+        min_zoom: sets.min_zoom,
+        max_native_zoom: sets.max_zoom(),
+        water: format!("#{:02x}{:02x}{:02x}", sets.water[0], sets.water[1], sets.water[2]),
+        transport: None,
+        sets: Vec::new(),
+    };
+    let wanted = |set: &PluginSet| !locations_only && (only.is_empty() || only.contains(&set.id));
+    let mut entries: Vec<Option<ManifestSet>> = Vec::new();
+    let mut missing_textures = Vec::new();
+    // Each set is drawn with everything loaded before it, as the game would show it.
+    let mut plugins: Vec<PathBuf> = Vec::new();
+    let mut always_shown: HashSet<Grid> = HashSet::new();
+    for (step, set) in sets.sets.iter().enumerate() {
+        let started = Instant::now();
+        println!("\n[{}/{}] {}", step + 1, sets.sets.len(), set.name);
+        for plugin in &set.plugins {
+            plugins.push(find_file(&dirs, plugin)?);
+        }
+        let Loaded { mut land, placements, markers, doors } = load(&plugins, world, &sets.overlay, &assets, sets.cell_pixels)?;
+        let defined = land.cells();
+        if set.locked {
+            always_shown.extend(&defined);
+        }
+        let written = if wanted(set) {
+            let mut objects = Objects::new(CELL_SIZE);
+            println!("  {} objects placed, reading their models", placements.len());
+            objects.add_placed(&set.id, placements, |mesh| assets.model(mesh), |name| assets.texture(name));
+            println!("  {} models placed {} times", objects.models(), objects.placed());
+            let solid: HashSet<Grid> = always_shown.iter().chain(&defined).copied().collect();
+            let cells: Vec<Grid> = defined.iter().copied().filter(&in_area).collect();
+            let written = render_terrain(&land, Some(&objects), &cells, Some(&solid), &out.join("tiles").join(&set.id), sets, sets.cell_pixels, started)?;
+            crate::report_missing_models(objects);
+            written
+        } else {
+            println!("  Terrain tiles kept as they are");
+            0
+        };
+        let bounds = bounds_of(&defined);
+        println!("  {} cells, {written} tiles written, x {}..{}, y {}..{}, {:.1}s", defined.len(), bounds[0], bounds[2], bounds[1], bounds[3], started.elapsed().as_secs_f32());
+
+        let (mut found, used) = locations::locations(&markers, &doors, &sets.markers, &icons);
+        locations::drop_earlier(&mut found, &mut seen);
+        icons_used.extend(used);
+        println!("  {} settlements, {} landmarks, {} interior entrances", found.settlements.len(), found.landmarks.len(), found.entrances.len());
+        write_locations(out, set, &found)?;
+        entries.push(Some(manifest_set(set, sets.max_zoom(), &defined, Some(format!("locations/{}.json", set.id)))));
+        missing_textures.append(&mut land.missing_textures);
+    }
+    write_icons(out, &icons, &icons_used)?;
+    write_manifest(out, manifest, entries, sets, missing_textures)?;
+    println!("done in {:.1}s", total.elapsed().as_secs_f32());
+    Ok(())
+}
+
+/// Writes the icons of the map marker types in `used` to `icons/` in `out`.
+fn write_icons(out: &Path, icons: &[Option<icons::Icon>], used: &HashSet<u16>) -> Result<()> {
+    let dir = out.join("icons");
+    fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+    let mut written = 0;
+    for icon in used.iter().filter_map(|&kind| icons.get(kind as usize)?.as_ref()) {
+        let path = out.join(locations::icon_path(icon));
+        fs::write(&path, &icon.svg).with_context(|| format!("writing {}", path.display()))?;
+        written += 1;
+    }
+    println!("{written} map marker icons written to {}", dir.display());
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "tests/skyrim.rs"]
+mod tests;

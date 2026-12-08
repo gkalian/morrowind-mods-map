@@ -41,6 +41,32 @@ describe('loadLocations', () => {
     expect(all[0].set.name).toBe('Morrowind')
   })
 
+  it('loads the Landmarks of Skyrim, and the icons of its map markers from the data folder', async () => {
+    const skyrim = manifest([pluginSet('skyrim', { locations: 'locations/skyrim.json' })])
+    vi.stubGlobal(
+      'fetch',
+      fakeFetch({
+        'locations/skyrim.json': {
+          settlements: [{ name: 'Whiterun', x: 3.5, y: -1.2, cells: [[3, -2]], icon: 'icons/whiteruncapitol.svg' }],
+          landmarks: [
+            { name: 'Bleak Falls Barrow', ru: 'Ветреный пик', x: 1.2, y: 2.7, icon: 'icons/nordicruin.svg' },
+            { name: 'Odd Place', x: 0, y: 0 },
+          ],
+          entrances: [],
+          regions: [],
+          renamed: [],
+        },
+      }),
+    )
+    const { all } = await loadLocations(skyrim)
+    expect(all.map((item) => [item.id, item.kind, item.icon])).toEqual([
+      ['skyrim:s:3,-2:Whiterun', 'settlement', `${skyrim.root}icons/whiteruncapitol.svg`],
+      ['skyrim:l:1,2:Bleak Falls Barrow', 'landmark', `${skyrim.root}icons/nordicruin.svg`],
+      ['skyrim:l:0,0:Odd Place', 'landmark', undefined],
+    ])
+    expect(all[1].ru).toBe('Ветреный пик')
+  })
+
   it('keeps a Region that a later set extends as an area only', async () => {
     vi.stubGlobal('fetch', fakeFetch(files))
     const { all, regionAreas } = await loadLocations(sets)

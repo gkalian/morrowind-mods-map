@@ -1,0 +1,56 @@
+# Skyrim Special Edition: Plugin Sets shown on the Map, in load order (ADR 0005).
+# File names are looked up in the folder given as `skyrim` under [games] in paths.local.toml.
+
+format = "tes5"
+
+# The World the Map shows, by its editor ID.
+world = "Tamriel"
+
+# Worlds drawn into the tiles of `world` where they stand: the cities, which are Worlds of their
+# own in the game. The plugins do not tell these apart from caves and Sovngarde, which also name
+# Tamriel as their parent. Where one has landscape in a Cell, it is drawn instead of Tamriel's.
+overlay = [
+  "WhiterunWorld",
+  "WhiterunDragonsreachWorld",
+  "SolitudeWorld",
+  "WindhelmWorld",
+  "RiftenWorld",
+  "MarkarthWorld",
+]
+
+# A Skyrim Cell is 4096 units across, half of Morrowind's, so 512 pixels per Cell give the same
+# sharpness per unit of the world as Morrowind at 1024.
+cell_pixels = 512
+min_zoom = 2
+water = [46, 66, 82]
+
+# Map markers become Locations. The types listed here are Settlements: cities and towns (1, 2), the
+# smaller settlements (3), the hold capitals (36 to 52, every other number; the odd ones are their
+# palaces) and Raven Rock (54). Every other marker is a Landmark. The numbers are those of the
+# marker types in the Creation Kit, the order of the array IconTypes in interface\map.swf.
+[markers]
+settlements = [1, 2, 3, 36, 38, 40, 42, 44, 46, 48, 50, 52, 54]
+# Placeholder interiors the game ships for its own testing and for Creation Club content.
+ignored_interiors = ["Creation Club Cell", "Quick Test Cell"]
+
+# The game as Skyrim Special Edition ships it; the DLC files are in the same archives.
+[[set]]
+id = "skyrim"
+name = "Skyrim"
+plugins = ["Skyrim.esm", "Update.esm", "Dawnguard.esm", "HearthFires.esm", "Dragonborn.esm"]
+archives = [
+  "Skyrim - Interface.bsa",
+  "Skyrim - Meshes0.bsa",
+  "Skyrim - Meshes1.bsa",
+  "Skyrim - Textures0.bsa",
+  "Skyrim - Textures1.bsa",
+  "Skyrim - Textures2.bsa",
+  "Skyrim - Textures3.bsa",
+  "Skyrim - Textures4.bsa",
+  "Skyrim - Textures5.bsa",
+  "Skyrim - Textures6.bsa",
+  "Skyrim - Textures7.bsa",
+  "Skyrim - Textures8.bsa",
+]
+default_on = true
+locked = true

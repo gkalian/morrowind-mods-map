@@ -33,7 +33,7 @@ function panelFolded(): boolean {
 }
 
 /** Zoom the Map moves to when a Location of each kind is picked from far away. */
-const PICK_ZOOM: Record<Kind, number> = { region: 4, settlement: 6, entrance: 8 }
+const PICK_ZOOM: Record<Kind, number> = { region: 4, settlement: 6, landmark: 7, entrance: 8 }
 
 // Map coordinates are in Cells: longitude is the Cell column, latitude the Cell row.
 function setBounds(set: PluginSet): L.LatLngBounds {
@@ -184,7 +184,7 @@ async function start(): Promise<void> {
 
   const shown: Shown = {
     sets: setsFromUrl(manifest),
-    kinds: { settlement: true, entrance: true, region: true },
+    kinds: { settlement: true, landmark: true, entrance: true, region: true },
     regionColours: new URLSearchParams(location.search).has('colours'),
     cellGrid: new URLSearchParams(location.search).has('grid'),
     transport: new Set(new URLSearchParams(location.search).get('transport')?.split(',').filter((mode): mode is TransportMode => TRANSPORT_MODES.includes(mode as TransportMode)) ?? []),

@@ -16,6 +16,14 @@ pub fn game_file(root: &Path, game: &str) -> PathBuf {
 /// Contents of a Game's config file, `games/<game>.toml`.
 #[derive(Debug, Deserialize)]
 pub struct SetsFile {
+    /// Which game's files the plugins are: `tes3`, the default, for Morrowind, `tes5` for Skyrim.
+    #[serde(default)]
+    pub format: Format,
+    /// For a Game of many Worlds: the editor ID of the World the Map shows.
+    pub world: Option<String>,
+    /// Editor IDs of the Overlay Worlds, drawn into the tiles of `world` where they stand.
+    #[serde(default)]
+    pub overlay: Vec<String>,
     pub cell_pixels: u32,
     pub min_zoom: u8,
     pub water: [u8; 3],
@@ -23,6 +31,39 @@ pub struct SetsFile {
     pub sets: Vec<PluginSet>,
     #[serde(default)]
     pub transport: TransportConfig,
+    #[serde(default)]
+    pub markers: MarkersConfig,
+}
+
+/// How the map markers of a `tes5` Game become Locations: the `[markers]` table.
+#[derive(Debug, Default, Deserialize)]
+pub struct MarkersConfig {
+    /// The marker types, by the number a marker's `TNAM` holds, that are Settlements; the
+    /// markers of every other type are Landmarks.
+    #[serde(default)]
+    pub settlements: Vec<u16>,
+    /// English names of interiors that only the game's makers use, such as the placeholders
+    /// Creation Club content replaces: doors into them are no Interior Entrances.
+    #[serde(default)]
+    pub ignored_interiors: Vec<String>,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Format {
+    #[default]
+    Tes3,
+    Tes5,
+}
+
+impl Format {
+    /// Side of a Cell in game units.
+    pub fn cell_size(self) -> u32 {
+        match self {
+            Self::Tes3 => 8192,
+            Self::Tes5 => 4096,
+        }
+    }
 }
 
 /// Kinds of transport the Map tells apart.
@@ -163,7 +204,11 @@ impl PluginSet {
 /// Contents of `paths.local.toml`.
 #[derive(Debug, Deserialize)]
 pub struct LocalPaths {
+    /// Morrowind's data files.
     pub game_data_files: PathBuf,
+    /// The data folder of each other Game, by the name of its config: `skyrim = '...'`.
+    #[serde(default)]
+    pub games: BTreeMap<String, PathBuf>,
     #[serde(default)]
     pub mod_data_files: BTreeMap<String, PathBuf>,
     /// Folders of the Russian releases of the game and the mods, for the Russian names of the Locations.
@@ -180,6 +225,14 @@ impl SetsFile {
     fn parse(text: &str) -> Result<Self> {
         let file: Self = toml::from_str(text)?;
         file.transport.validate()?;
+        if file.format == Format::Tes5 {
+            if file.world.is_none() {
+                bail!("a tes5 Game needs world, the editor ID of the World the Map shows");
+            }
+            if let Some(set) = file.sets.iter().find(|set| set.is_backdrop() || set.is_replacement()) {
+                bail!("{}: backdrop and replacement sets are not supported for tes5 yet", set.id);
+            }
+        }
         if !matches!(file.cell_pixels, 256 | 512 | 1024 | 2048) {
             bail!("cell_pixels must be 256, 512, 1024 or 2048, got {}", file.cell_pixels);
         }
@@ -242,6 +295,14 @@ impl LocalPaths {
     pub fn load(path: &Path) -> Result<Self> {
         let text = fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
         toml::from_str(&text).with_context(|| format!("parsing {}", path.display()))
+    }
+
+    /// The data folder of a Game other than Morrowind.
+    pub fn game_dir(&self, game: &str) -> Result<PathBuf> {
+        match self.games.get(game) {
+            Some(dir) => Ok(dir.clone()),
+            None => bail!("paths.local.toml has no data folder for {game}: add it under [games] as {game} = '...'"),
+        }
     }
 
     /// Data directories in lookup order: the game first, then each mod.
@@ -321,6 +382,34 @@ position = [23.5, -27.5]");
         let sets = SetsFile::load(&game_file(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."), DEFAULT_GAME)).unwrap();
         assert_eq!(sets.sets.iter().filter(|set| set.locked).count(), 1, "one Base Set");
         assert!(!sets.transport.classes.is_empty());
+        assert_eq!(sets.format, Format::Tes3);
+    }
+
+    #[test]
+    fn the_skyrim_file_of_the_repository_is_valid() {
+        let sets = SetsFile::load(&game_file(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."), "skyrim")).unwrap();
+        assert_eq!(sets.format, Format::Tes5);
+        assert_eq!(sets.format.cell_size(), 4096);
+        assert_eq!(sets.world.as_deref(), Some("Tamriel"));
+        assert!(sets.overlay.iter().any(|world| world == "MarkarthWorld"));
+        assert_eq!(sets.sets.iter().filter(|set| set.locked).count(), 1, "one Base Set");
+    }
+
+    #[test]
+    fn a_tes5_game_names_its_world_and_has_only_ordinary_sets() {
+        let tes5 = |lines: &str| SetsFile::parse(&format!("format = \"tes5\"\n{lines}{TWO_SETS}"));
+        assert!(tes5("").is_err(), "no world");
+        assert!(tes5("world = \"Tamriel\"\n").is_ok());
+        assert!(tes5("world = \"Tamriel\"\n").is_ok_and(|file| file.overlay.is_empty()));
+        assert!(SetsFile::parse(&format!("format = \"tes5\"\nworld = \"Tamriel\"\n{TWO_SETS}replaces = [\"base\"]\n")).is_err());
+        assert!(SetsFile::parse(&format!("format = \"tes4\"\n{TWO_SETS}")).is_err());
+    }
+
+    #[test]
+    fn finds_the_data_folder_of_another_game() {
+        let paths: LocalPaths = toml::from_str("game_data_files = 'mw'\n[games]\nskyrim = 'sk'").unwrap();
+        assert_eq!(paths.game_dir("skyrim").unwrap(), PathBuf::from("sk"));
+        assert!(paths.game_dir("oblivion").is_err());
     }
 
     const TWO_SETS: &str = r#"

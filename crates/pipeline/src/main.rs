@@ -5,6 +5,7 @@ mod locations;
 mod objects;
 mod render;
 mod russian;
+mod skyrim;
 mod tiles;
 mod transport;
 mod transport_audit;
@@ -21,10 +22,11 @@ use rayon::prelude::*;
 use serde::Serialize;
 
 use tes3::assets::Assets;
-use crate::config::{find_file, game_file, LocalPaths, PluginSet, SetsFile, DEFAULT_GAME};
+use crate::config::{find_file, game_file, Format, LocalPaths, PluginSet, SetsFile, DEFAULT_GAME};
 use tes3::land::{Grid, World, TEX_SQUARES};
 use crate::locations::{Collector, Locations};
 use crate::objects::Objects;
+use crate::render::Ground;
 use crate::russian::Russian;
 use crate::tiles::{Quarter, TileXY, CELL_ZOOM};
 
@@ -146,13 +148,16 @@ fn data_dir(game: &str) -> PathBuf {
     Path::new("web/public/data").join(game)
 }
 
-fn build(root: &PathBuf, game: &str, out: &PathBuf, locations_only: bool, only: &[String], area: &[i32]) -> Result<()> {
+fn build(root: &Path, game: &str, out: &Path, locations_only: bool, only: &[String], area: &[i32]) -> Result<()> {
     let in_area = |grid: &Grid| match area {
         [west, south, east, north] => (*west..=*east).contains(&grid.0) && (*south..=*north).contains(&grid.1),
         _ => true,
     };
     let sets = SetsFile::load(&game_file(root, game))?;
     let paths = LocalPaths::load(&root.join("paths.local.toml"))?;
+    if sets.format == Format::Tes5 {
+        return skyrim::build(game, out, &sets, &paths, locations_only, only, in_area);
+    }
     let dirs = paths.data_dirs();
     let total = Instant::now();
     println!("{} Plugin Sets, {} pixels per Cell, zoom {}..{}", sets.sets.len(), sets.cell_pixels, sets.min_zoom, sets.max_zoom());
@@ -170,7 +175,7 @@ fn build(root: &PathBuf, game: &str, out: &PathBuf, locations_only: bool, only: 
 
     let mut manifest = Manifest {
         build: SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs(),
-        cell_size: 8192,
+        cell_size: sets.format.cell_size(),
         min_zoom: sets.min_zoom,
         max_native_zoom: sets.max_zoom(),
         water: format!("#{:02x}{:02x}{:02x}", sets.water[0], sets.water[1], sets.water[2]),
@@ -347,6 +352,19 @@ fn build(root: &PathBuf, game: &str, out: &PathBuf, locations_only: bool, only: 
         entries[index] = Some(manifest_set(set, pixels.ilog2() as u8, &defined, None));
         missing_textures.append(&mut world.missing_textures);
     }
+    // Transport is an extra: when it fails, the Map is still written, without it.
+    match transport::build(root, game, &out.join("transport"), &[], &russian) {
+        Ok(()) => manifest.transport = Some("transport/index.json".to_string()),
+        Err(error) => println!("warning: transport data was not written: {error:#}"),
+    }
+    write_manifest(out, manifest, entries, &sets, missing_textures)?;
+    println!("done in {:.1}s", total.elapsed().as_secs_f32());
+    Ok(())
+}
+
+/// Writes the manifest of a Game, with the Plugin Sets that have tiles, and its thumbnail, after
+/// warning of the textures that could not be loaded.
+fn write_manifest(out: &Path, mut manifest: Manifest, mut entries: Vec<Option<ManifestSet>>, sets: &SetsFile, mut missing_textures: Vec<String>) -> Result<()> {
     // The Map shows a Plugin Set only where its tiles are: kept tiles may be missing or partial.
     for entry in entries.iter_mut() {
         let Some(set) = entry else { continue };
@@ -370,11 +388,6 @@ fn build(root: &PathBuf, game: &str, out: &PathBuf, locations_only: bool, only: 
         println!("warning: texture {name} could not be loaded, drawn grey");
     }
 
-    // Transport is an extra: when it fails, the Map is still written, without it.
-    match transport::build(root, game, &out.join("transport"), &[], &russian) {
-        Ok(()) => manifest.transport = Some("transport/index.json".to_string()),
-        Err(error) => println!("warning: transport data was not written: {error:#}"),
-    }
     fs::create_dir_all(out).with_context(|| format!("creating {}", out.display()))?;
     // The start screen shows each Game by its Base Set; without the picture the card is still there.
     if let Some(base) = manifest.sets.iter().find(|set| set.locked) {
@@ -388,7 +401,6 @@ fn build(root: &PathBuf, game: &str, out: &PathBuf, locations_only: bool, only: 
     fs::write(&manifest_path, serde_json::to_string(&manifest)?)
         .with_context(|| format!("writing {}", manifest_path.display()))?;
     println!("wrote {}", manifest_path.display());
-    println!("done in {:.1}s", total.elapsed().as_secs_f32());
     Ok(())
 }
 
@@ -426,7 +438,7 @@ fn load_land(world: &mut World, plugins: &[String], dirs: &[PathBuf], assets: &A
 /// Renders the Terrain of the given Cells into a tile folder, replacing what was there,
 /// and returns how many tiles it wrote. With `solid` given, land fades out towards Cells outside it.
 fn render_terrain(
-    world: &World,
+    ground: &impl Ground,
     objects: Option<&Objects>,
     cells: &[Grid],
     solid: Option<&HashSet<Grid>>,
@@ -445,7 +457,7 @@ fn render_terrain(
     let rendered: Vec<(TileXY, Quarter, usize)> = cells
         .par_iter()
         .map(|&grid| {
-            let image = render::render_cell(world, objects, grid, pixels, sets.water, solid);
+            let image = render::render_cell(ground, objects, grid, pixels, sets.water, solid);
             let cell = tiles::write_cell(tiles_dir, grid, image, max_zoom);
             let count = done.fetch_add(1, Ordering::Relaxed) + 1;
             if count % step == 0 || count == cells.len() {

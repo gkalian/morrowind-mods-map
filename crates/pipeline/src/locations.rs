@@ -41,6 +41,10 @@ pub fn reference_key(file: &str, masters: &[String], reference: &Reference) -> O
 #[derive(Default, Serialize)]
 pub struct Locations {
     pub settlements: Vec<Settlement>,
+    /// Places with a map marker of their own that are not Settlements: the Map draws them with
+    /// the marker's icon. Only Skyrim has them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub landmarks: Vec<Landmark>,
     pub entrances: Vec<Entrance>,
     pub regions: Vec<RegionArea>,
     /// Cells that an earlier Plugin Set had named and this one renames or leaves nameless.
@@ -59,6 +63,21 @@ pub struct Settlement {
     pub x: f32,
     pub y: f32,
     pub cells: Vec<Grid>,
+    /// The icon of its map marker, as a path from the data folder of the Game.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+}
+
+#[derive(Serialize)]
+pub struct Landmark {
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ru: Option<String>,
+    pub x: f32,
+    pub y: f32,
+    /// The icon of its map marker, as a path from the data folder of the Game.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -195,7 +214,7 @@ impl Collector {
             for mut part in connected_parts(&cells, true) {
                 let (x, y) = middle(&part);
                 part.sort_unstable();
-                out.settlements.push(Settlement { name: name.clone(), ru: None, x, y, cells: part });
+                out.settlements.push(Settlement { name: name.clone(), ru: None, x, y, cells: part, icon: None });
             }
         }
 
@@ -205,23 +224,9 @@ impl Collector {
             // A door keeps the place where the plugin that first placed it put it.
             self.doors.entry(key).or_insert(position);
         }
-        for (name, mut positions) in doors {
-            positions.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
-            // Doors of one interior that stand within a Cell's width of each other are one Interior Entrance.
-            let mut groups: Vec<Vec<[f32; 2]>> = Vec::new();
-            for position in positions {
-                let near = groups.iter_mut().find(|group| {
-                    let [x, y] = centre(group);
-                    (x - position[0]).hypot(y - position[1]) < 1.0
-                });
-                match near {
-                    Some(group) => group.push(position),
-                    None => groups.push(vec![position]),
-                }
-            }
-            for group in groups {
-                let [x, y] = centre(&group);
-                out.entrances.push(Entrance { name: name.clone(), ru: None, x: round(x), y: round(y) });
+        for (name, positions) in doors {
+            for [x, y] in entrances_of(positions) {
+                out.entrances.push(Entrance { name: name.clone(), ru: None, x, y });
             }
         }
 
@@ -268,6 +273,24 @@ impl Collector {
     }
 }
 
+/// Where the Interior Entrances of one interior stand, given where its doors stand, in Cells:
+/// doors within a Cell's width of each other are one Interior Entrance.
+pub fn entrances_of(mut doors: Vec<[f32; 2]>) -> Vec<[f32; 2]> {
+    doors.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+    let mut groups: Vec<Vec<[f32; 2]>> = Vec::new();
+    for position in doors {
+        let near = groups.iter_mut().find(|group| {
+            let [x, y] = centre(group);
+            (x - position[0]).hypot(y - position[1]) < 1.0
+        });
+        match near {
+            Some(group) => group.push(position),
+            None => groups.push(vec![position]),
+        }
+    }
+    groups.iter().map(|group| centre(group).map(round)).collect()
+}
+
 fn centre(positions: &[[f32; 2]]) -> [f32; 2] {
     let count = positions.len() as f32;
     [
@@ -276,7 +299,7 @@ fn centre(positions: &[[f32; 2]]) -> [f32; 2] {
     ]
 }
 
-fn round(value: f32) -> f32 {
+pub fn round(value: f32) -> f32 {
     (value * 1000.0).round() / 1000.0
 }
 

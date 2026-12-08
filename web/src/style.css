@@ -135,6 +135,28 @@ body,
   background: #e6dcc4;
 }
 
+.loc-landmark {
+  color: #e6dcc4;
+  font-size: 13px;
+}
+
+/* A map marker's icon stands centred on its place, like a dot. */
+.loc-icon {
+  transform: translate(-10px, -50%);
+}
+
+.loc img {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  object-fit: contain;
+  filter: drop-shadow(0 0 1px rgb(255 255 255 / 60%));
+}
+
+.loc-selected img {
+  filter: drop-shadow(0 0 2px #ffd76a) drop-shadow(0 0 1px #ffd76a);
+}
+
 .loc-region {
   transform: translate(-50%, -50%);
   color: rgb(255 255 255 / 85%);

@@ -52,7 +52,7 @@ Shadar, Underground	Шадарр, Подземелье
     fs::write(dir.join("mod.cel"), WINDOWS_1251.encode(cel).0).unwrap();
     let russian = Russian::load(&[dir.path().to_path_buf()], &sets(&[])).unwrap();
     let mut locations = Locations {
-        settlements: ["Odarnian", "Shadar"].map(|name| Settlement { name: name.into(), ru: None, x: 0.0, y: 0.0, cells: vec![] }).into(),
+        settlements: ["Odarnian", "Shadar"].map(|name| Settlement { name: name.into(), ru: None, x: 0.0, y: 0.0, cells: vec![], icon: None }).into(),
         ..Locations::default()
     };
     russian.translate(&mut locations);
@@ -66,7 +66,7 @@ fn translates_the_locations_of_a_set_and_counts_what_is_left() {
     let russian = Russian::load(&[dir.path().to_path_buf()], &sets(&["Morrowind.esm"])).unwrap();
     let area = |id: &str, name: &str| RegionArea { id: id.into(), name: name.into(), ru: None, color: String::new(), x: 0.0, y: 0.0, cells: vec![], continues: false };
     let mut locations = Locations {
-        settlements: vec![Settlement { name: "Balmora".into(), ru: None, x: 0.0, y: 0.0, cells: vec![] }],
+        settlements: vec![Settlement { name: "Balmora".into(), ru: None, x: 0.0, y: 0.0, cells: vec![], icon: None }],
         entrances: vec![Entrance { name: "Balmora, Temple".into(), ru: None, x: 0.0, y: 0.0 }],
         regions: vec![area("ascadian isles region", "Ascadian Isles"), area("west gash region", "West Gash"), area("kept english", "Kept English")],
         ..Locations::default()

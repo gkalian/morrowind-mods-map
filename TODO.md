@@ -11,10 +11,18 @@
 - [ ] Look at the panel header with the "Morrowind ▾" button on a narrow screen: the search field gets less room.
 - [x] `tes5` crate in the workspace: plugins (compressed records, LAND), BSA v104/v105, SSE models, DDS, strings files; `flate2`, `lz4_flex`, `bcdec_rs`; tests on made-up data. Checked on the real `Skyrim.esm` and archives: every LAND and REFR, all SSE models of `Meshes0` but one Legendary Edition mesh from Creation Club, 3000 textures.
 - [ ] Models of Legendary Edition (Bethesda version 83) that some mods still ship: `tes5::nif` refuses them; read them too if mods turn out to need it.
-- [ ] `--game skyrim`: Terrain of Tamriel at 512 px per Cell with the Overlay Worlds from `overlay` in `games/skyrim.toml`.
-- [ ] Locations: map markers (Settlement/Landmark, type table in `skyrim.toml`), icons from `map.swf` as SVG via the `swf` crate, Interior Entrances, doors into other Worlds.
+- [x] `--game skyrim`: Terrain of Tamriel at 512 px per Cell with the Overlay Worlds from `overlay` in `games/skyrim.toml`; the data folder under `[games]` in `paths.local.toml`.
+- [ ] Skyrim Terrain: grass is not drawn, so quarters without a base texture show the game's default `dirt02.dds` as dark squares where the game hides them under grass; maybe tint them from the grass of the landscape texture (LTEX `GNAM`).
+- [ ] Skyrim Terrain looks darker than the game: check vertex colours and shading against a screenshot; `TEXTURE_REPEATS` in `skyrim.rs` is also a guess.
+- [ ] Skyrim Plugin Sets beyond the Base Set: Backdrop and Replacement Sets are refused for `tes5`.
+- [x] Locations: map markers as Settlements and Landmarks (`[markers]` in `skyrim.toml`), icons from `map.swf` as SVG via the `swf` crate, Interior Entrances, doors into other Worlds. Markers and doors that start disabled, or that are enabled with a reference that starts disabled (civil war camps, quest entrances), are left out; doors into the placeholder interiors in `ignored_interiors` too.
+- [ ] Landmarks: name the marker type (cave, fort, ruin…) in the tooltip and in search, as `CONTEXT.md` says; needs English and Russian names for about 60 types.
+- [ ] An enable parent is followed one step only: a parent that is itself enabled with another is taken as its own flag says.
+- [ ] An Interior Entrance with the name of a Landmark next to it (Pelagia Farm) repeats that name on the Map; maybe leave such entrances out.
+- [ ] Skyrim Locations that a later Plugin Set removes (`renamed`, `cleared`) are not worked out yet: only the Base Set exists.
+- [ ] Solstheim and the Dawnguard Worlds have markers too: they wait for the World selector (Later).
 - [ ] Holds as Regions with approximate tint; legend note that borders are approximate.
-- [ ] English and Russian names from the strings files in `Skyrim - Interface.bsa`.
+- [x] English and Russian names from the strings files in `Skyrim - Interface.bsa`; a name only the Russian strings have is the English one too.
 - [ ] Hide transport, route planner and Intervention Markers on the Skyrim Map.
 
 ## Later

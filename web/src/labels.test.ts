@@ -52,6 +52,18 @@ describe('the names on the Map', () => {
     expect(drawn(map).names).toEqual(['West Gash'])
   })
 
+  it('draws a Landmark with the icon of its map marker, and without its name where that would cover another', () => {
+    const map = testMap()
+    map.setZoom(8)
+    const icon = 'data/skyrim/icons/cave.svg'
+    new LabelLayer(map, [balmora, location('landmark', 'Balmora Cave', 0.5, 0.45, { icon, size: 0 })], () => true, () => {})
+    expect(drawn(map)).toMatchObject({ names: ['Balmora'], dots: ['Balmora Cave'] })
+    const cave = map.getContainer().querySelector<HTMLElement>('.loc-landmark')!
+    expect([cave.querySelector('img')?.getAttribute('src'), cave.querySelector('i'), cave.classList.contains('loc-icon')]).toEqual([icon, null, true])
+    map.setZoom(4)
+    expect(drawn(map).names).toEqual(['Balmora'])
+  })
+
   it('picks a Location when its name is clicked', () => {
     const map = testMap()
     const onPick = vi.fn()

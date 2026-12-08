@@ -2,7 +2,7 @@
 name = "esmap"
 version = "0.1.0"
 edition = "2021"
-description = "Builds map tiles and location data from Morrowind plugin files"
+description = "Builds map tiles and location data from the plugin files of Morrowind and Skyrim"
 license = "MIT"
 
 [dependencies]
@@ -18,6 +18,11 @@ toml = "0.9"
 
 # Morrowind's files, through crates/tes3; `tes3::esp` and the like are the library it is built on.
 tes3 = { package = "esmap-tes3", path = "../tes3" }
+# Skyrim Special Edition's files.
+tes5 = { path = "../tes5" }
+# Icons of the map markers of Skyrim, from its interface movie map.swf.
+swf = { version = "0.4.0", default-features = false, features = ["flate2"] }
 
 [dev-dependencies]
 tes3 = { package = "esmap-tes3", path = "../tes3", features = ["write"] }
+tes5 = { path = "../tes5", features = ["write"] }

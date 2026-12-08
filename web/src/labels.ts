@@ -5,18 +5,21 @@ import type { Kind, Location } from './locations'
 const ZOOM_RANGE: Record<Kind, [number, number]> = {
   region: [0, 4],
   settlement: [4, Infinity],
+  landmark: [5, Infinity],
   entrance: [7, Infinity],
 }
 
 /** Drawing order: earlier kinds keep their names when names collide. */
-const KIND_ORDER: Kind[] = ['region', 'settlement', 'entrance']
+const KIND_ORDER: Kind[] = ['region', 'settlement', 'landmark', 'entrance']
 
 const MAX_DRAWN = 800
 /** Dots closer than this many pixels are drawn as one. */
 const DOT_SPACING = 9
 const LABEL_HEIGHT = 18
 /** Width of one character of a name in pixels; follows the font sizes in the stylesheet. */
-const CHARACTER_WIDTH: Record<Kind, number> = { region: 12, settlement: 7.7, entrance: 7.2 }
+const CHARACTER_WIDTH: Record<Kind, number> = { region: 12, settlement: 7.7, landmark: 7.2, entrance: 7.2 }
+/** Room a map marker's icon takes before the name, in place of a dot. */
+const ICON_WIDTH = 20
 
 interface Box {
   left: number
@@ -80,18 +83,20 @@ export class LabelLayer {
       const point = this.map.latLngToContainerPoint([location.y, location.x])
       const isSelected = location === this.selected
       const width = location.name.length * CHARACTER_WIDTH[location.kind]
+      const lead = location.icon ? ICON_WIDTH : 12
 
       // A Region's name is centred on its point; other names sit to the right of their dot.
       const box: Box =
         location.kind === 'region'
           ? { left: point.x - width / 2, right: point.x + width / 2, top: point.y - 10, bottom: point.y + 10 }
-          : { left: point.x - 6, right: point.x + 12 + width, top: point.y - LABEL_HEIGHT / 2, bottom: point.y + LABEL_HEIGHT / 2 }
+          : { left: point.x - lead / 2, right: point.x + lead + width, top: point.y - LABEL_HEIGHT / 2, bottom: point.y + LABEL_HEIGHT / 2 }
       const nameFits =
         isSelected || (!names.some((other) => overlaps(box, other)) && !dots.some((dot) => contains(box, dot)))
 
       if (!isSelected) {
-        // Only an Interior Entrance is worth drawing as a bare dot: they crowd together in towns.
-        if (!nameFits && location.kind !== 'entrance') continue
+        // Only Interior Entrances and Landmarks are worth drawing without their names: entrances
+        // crowd together in towns, and a Landmark's icon says what it is, as on the game's map.
+        if (!nameFits && location.kind !== 'entrance' && location.kind !== 'landmark') continue
         if (location.kind !== 'region') {
           if (dots.some((dot) => dot.distanceTo(point) < DOT_SPACING)) continue
           if (names.some((other) => contains(other, point))) continue
@@ -109,7 +114,15 @@ export class LabelLayer {
     const element = document.createElement('div')
     element.className = `loc loc-${location.kind}${isSelected ? ' loc-selected' : ''}`
     element.title = location.name
-    if (location.kind !== 'region') element.append(document.createElement('i'))
+    if (location.icon) {
+      const icon = document.createElement('img')
+      icon.src = location.icon
+      icon.alt = ''
+      element.append(icon)
+    } else if (location.kind !== 'region') {
+      element.append(document.createElement('i'))
+    }
+    if (location.icon) element.classList.add('loc-icon')
     if (withName) {
       const name = document.createElement('span')
       name.textContent = location.name

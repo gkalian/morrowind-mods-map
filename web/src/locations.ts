@@ -1,13 +1,13 @@
 import { lang, t, type StringKey } from './i18n'
 import type { Manifest, PluginSet } from './manifest'
 
-export type Kind = 'settlement' | 'entrance' | 'region'
+export type Kind = 'settlement' | 'landmark' | 'entrance' | 'region'
 
 export function kindName(kind: Kind): string {
   return t(kind)
 }
 
-const PLURALS: Record<Kind, StringKey> = { settlement: 'settlements', entrance: 'entrances', region: 'regions' }
+const PLURALS: Record<Kind, StringKey> = { settlement: 'settlements', landmark: 'landmarks', entrance: 'entrances', region: 'regions' }
 
 export function kindPlural(kind: Kind): string {
   return t(PLURALS[kind])
@@ -33,10 +33,13 @@ export interface Location {
   cells?: Grid[]
   /** Regions only. */
   color?: string
+  /** Where the picture of its map marker is, for a Skyrim Settlement or Landmark that has one. */
+  icon?: string
 }
 
 interface LocationsFile {
-  settlements: { name: string; ru?: string; x: number; y: number; cells: Grid[] }[]
+  settlements: { name: string; ru?: string; x: number; y: number; cells: Grid[]; icon?: string }[]
+  landmarks?: { name: string; ru?: string; x: number; y: number; icon?: string }[]
   entrances: { name: string; ru?: string; x: number; y: number }[]
   regions: { id: string; name: string; ru?: string; color: string; x: number; y: number; cells: Grid[]; continues?: boolean }[]
   renamed: Grid[]
@@ -95,6 +98,21 @@ export async function loadLocations(manifest: Manifest): Promise<MapLocations> {
         y: s.y,
         size: s.cells.length,
         cells: s.cells,
+        icon: s.icon && `${manifest.root}${s.icon}`,
+      })
+    }
+    for (const l of file.landmarks ?? []) {
+      all.push({
+        id: locationId(set, 'landmark', l.name, l.x, l.y),
+        kind: 'landmark',
+        set,
+        name: l.name,
+        en: l.name,
+        ru: l.ru,
+        x: l.x,
+        y: l.y,
+        size: 0,
+        icon: l.icon && `${manifest.root}${l.icon}`,
       })
     }
     for (const e of file.entrances) {

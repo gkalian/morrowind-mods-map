@@ -2,7 +2,7 @@ import { onLangChange, t } from './i18n'
 import { kindName, type Kind, type Location } from './locations'
 
 const MAX_RESULTS = 30
-const KIND_RANK: Kind[] = ['settlement', 'region', 'entrance']
+const KIND_RANK: Kind[] = ['settlement', 'landmark', 'region', 'entrance']
 
 /**
  * Finds Locations whose name in either language contains the text; names that start with it

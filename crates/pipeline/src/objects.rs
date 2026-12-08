@@ -66,8 +66,9 @@ struct Placed {
 
 /// Every model placed in the exterior by the plugins loaded so far: buildings, rocks, trees and
 /// the like. They are what a top-down view shows besides the landscape itself.
-#[derive(Default)]
 pub struct Objects {
+    /// Side of a Cell in game units.
+    cell_size: f32,
     /// Object id to its model file, both in lower case.
     mesh_of: HashMap<String, String>,
     model_ids: HashMap<String, u32>,
@@ -85,7 +86,41 @@ pub struct Objects {
     pub missing_models: Vec<String>,
 }
 
+impl Default for Objects {
+    /// Morrowind's objects.
+    fn default() -> Self {
+        Self::new(CELL_SIZE)
+    }
+}
+
+/// A model to place in the world: its file under `meshes\`, in lower case, and where it stands.
+pub struct Placement {
+    pub mesh: String,
+    pub position: [f32; 3],
+    /// Rotation about the X, Y and Z axes, in radians, clockwise.
+    pub rotation: [f32; 3],
+    pub scale: f32,
+}
+
 impl Objects {
+    /// No objects yet, in a world whose Cells are `cell_size` game units a side.
+    pub fn new(cell_size: f32) -> Self {
+        Self {
+            cell_size,
+            mesh_of: HashMap::new(),
+            model_ids: HashMap::new(),
+            models: Vec::new(),
+            image_ids: HashMap::new(),
+            images: Vec::new(),
+            placed: Vec::new(),
+            by_reference: HashMap::new(),
+            by_cell: HashMap::new(),
+            files: Vec::new(),
+            visible: Vec::new(),
+            missing_models: Vec::new(),
+        }
+    }
+
     pub fn placed(&self) -> usize {
         self.placed.len()
     }
@@ -157,28 +192,67 @@ impl Objects {
                 if is_marker(mesh) {
                     continue;
                 }
-                let next = self.model_ids.len() as u32;
-                let model = *self.model_ids.entry(mesh.clone()).or_insert(next);
-                let [x, y, z] = reference.rotation;
-                // The game turns objects clockwise, about X first, then Y, then Z.
-                let rotation = Mat3::from_rotation_z(-z) * Mat3::from_rotation_y(-y) * Mat3::from_rotation_x(-x);
                 self.by_reference.entry(key).or_insert(self.placed.len() as u32);
-                self.placed.push(Placed {
-                    model,
-                    position: Vec3::from(reference.translation),
-                    matrix: rotation * reference.scale.unwrap_or(1.0),
-                    rotation,
-                    plugin: index,
-                    removed_by: Vec::new(),
-                });
+                let mesh = mesh.clone();
+                self.place(index, Placement { mesh, position: reference.translation, rotation: reference.rotation, scale: reference.scale.unwrap_or(1.0) });
             }
         }
+        self.read_new(first_model, first_placed, |name| models::read(assets, name), |name| assets.load_image(name).ok());
+        Ok(())
+    }
 
-        // Read the models that appeared with this plugin, then the textures they use.
+    /// Adds models placed by a source other than a Morrowind plugin, such as the plugins of
+    /// another Game, under the name `file`. `read_model` reads a model by its file under
+    /// `meshes\`, `read_texture` a texture by the name a model gives it.
+    pub fn add_placed(
+        &mut self,
+        file: &str,
+        placements: Vec<Placement>,
+        read_model: impl Fn(&str) -> Option<Vec<models::Shape>> + Sync,
+        read_texture: impl Fn(&str) -> Option<image::RgbaImage> + Sync,
+    ) {
+        let index = self.files.len() as u16;
+        self.files.push((file.to_ascii_lowercase(), Vec::new()));
+        self.visible.push(true);
+        let first_model = self.models.len();
+        let first_placed = self.placed.len();
+        for placement in placements {
+            if !is_marker(&placement.mesh) {
+                self.place(index, placement);
+            }
+        }
+        self.read_new(first_model, first_placed, read_model, read_texture);
+    }
+
+    fn place(&mut self, plugin: u16, placement: Placement) {
+        let next = self.model_ids.len() as u32;
+        let model = *self.model_ids.entry(placement.mesh).or_insert(next);
+        let [x, y, z] = placement.rotation;
+        // The game turns objects clockwise, about X first, then Y, then Z.
+        let rotation = Mat3::from_rotation_z(-z) * Mat3::from_rotation_y(-y) * Mat3::from_rotation_x(-x);
+        self.placed.push(Placed {
+            model,
+            position: Vec3::from(placement.position),
+            matrix: rotation * placement.scale,
+            rotation,
+            plugin,
+            removed_by: Vec::new(),
+        });
+    }
+
+    /// Reads the models that appeared since `first_model`, then the textures they use, and
+    /// files the objects placed since `first_placed` under the Cells they reach into.
+    fn read_new(
+        &mut self,
+        first_model: usize,
+        first_placed: usize,
+        read_model: impl Fn(&str) -> Option<Vec<models::Shape>> + Sync,
+        read_texture: impl Fn(&str) -> Option<image::RgbaImage> + Sync,
+    ) {
         let mut names: Vec<(&String, u32)> = self.model_ids.iter().map(|(name, &id)| (name, id)).collect();
         names.retain(|&(_, id)| id as usize >= first_model);
         names.sort_by_key(|&(_, id)| id);
-        let raw: Vec<Option<Vec<models::Shape>>> = names.par_iter().map(|(name, _)| models::read(assets, name)).collect();
+        let raw: Vec<Option<Vec<models::Shape>>> = names.par_iter().map(|(name, _)| read_model(name)).collect();
 
         for ((name, _), shapes) in names.iter().zip(&raw) {
             if shapes.is_none() {
@@ -194,7 +268,7 @@ impl Objects {
             .collect();
         wanted.sort();
         wanted.dedup();
-        let loaded: Vec<Option<Image>> = wanted.par_iter().map(|name| read_image(assets, name)).collect();
+        let loaded: Vec<Option<Image>> = wanted.par_iter().map(|name| read_texture(name).map(mipmapped)).collect();
         for (name, image) in wanted.into_iter().zip(loaded) {
             self.image_ids.insert(name, self.images.len() as u32);
             self.images.push(image);
@@ -228,14 +302,13 @@ impl Objects {
             let placed = &self.placed[index];
             let Some(model) = &self.models[placed.model as usize] else { continue };
             let reach = model.radius * placed.matrix.x_axis.length();
-            let cell = |value: f32| (value / CELL_SIZE).floor() as i32;
+            let cell = |value: f32| (value / self.cell_size).floor() as i32;
             for y in cell(placed.position.y - reach)..=cell(placed.position.y + reach) {
                 for x in cell(placed.position.x - reach)..=cell(placed.position.x + reach) {
                     self.by_cell.entry((x, y)).or_default().push(index as u32);
                 }
             }
         }
-        Ok(())
     }
 
     /// Draws the models that reach into a Cell over its landscape, seen from straight above.
@@ -243,9 +316,9 @@ impl Objects {
     /// north at the top; both are updated wherever a model is the highest thing.
     pub fn draw(&self, grid: Grid, size: usize, color: &mut [[f32; 3]], height: &mut [f32]) {
         let Some(indices) = self.by_cell.get(&grid) else { return };
-        let scale = size as f32 / CELL_SIZE;
-        let west = grid.0 as f32 * CELL_SIZE;
-        let north = (grid.1 + 1) as f32 * CELL_SIZE;
+        let scale = size as f32 / self.cell_size;
+        let west = grid.0 as f32 * self.cell_size;
+        let north = (grid.1 + 1) as f32 * self.cell_size;
 
         let mut points: Vec<[f32; 3]> = Vec::new();
         let mut shades: Vec<f32> = Vec::new();
@@ -362,8 +435,8 @@ fn is_marker(mesh: &str) -> bool {
     file.starts_with("marker") || file.starts_with("editormarker")
 }
 
-fn read_image(assets: &Assets, file_name: &str) -> Option<Image> {
-    let image = assets.load_image(file_name).ok()?;
+/// A texture with its smaller copies.
+fn mipmapped(image: image::RgbaImage) -> Image {
     // Sides become powers of two so that each smaller copy is exactly half the one before.
     let side = |value: u32| value.clamp(1, MAX_TEXTURE).next_power_of_two().min(MAX_TEXTURE);
     let (width, height) = (side(image.width()), side(image.height()));
@@ -395,7 +468,7 @@ fn read_image(assets: &Assets, file_name: &str) -> Option<Image> {
         }
         levels.push(Level { width, height, pixels });
     }
-    Some(Image { levels })
+    Image { levels }
 }
 
 #[cfg(test)]

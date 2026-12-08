@@ -10,7 +10,7 @@ fn read(path: &Path) -> Value {
 
 fn run(root: &crate::fixtures::TempDir, locations_only: bool, only: &[&str], area: &[i32]) -> Value {
     let only: Vec<String> = only.iter().map(|id| id.to_string()).collect();
-    build(&root.path().to_path_buf(), "morrowind", &root.join("out"), locations_only, &only, area).unwrap();
+    build(root.path(), "morrowind", &root.join("out"), locations_only, &only, area).unwrap();
     read(&root.join("out/manifest.json"))
 }
 
@@ -85,7 +85,7 @@ fn leaves_off_the_map_what_has_no_tiles() {
 fn stops_when_an_archive_or_a_plugin_is_missing() {
     let root = game();
     fs::remove_file(root.join("data/Morrowind.bsa")).unwrap();
-    let error = build(&root.path().to_path_buf(), "morrowind", &root.join("out"), false, &[], &[]).unwrap_err();
+    let error = build(root.path(), "morrowind", &root.join("out"), false, &[], &[]).unwrap_err();
     assert!(error.to_string().contains("Morrowind.bsa"));
 }
 
