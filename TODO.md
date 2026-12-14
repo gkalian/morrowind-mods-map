@@ -32,6 +32,6 @@
 
 - [x] Solstheim (DLC2SolstheimWorld) in the legend's map modules, one World shown at a time (`[[worlds]]` in `skyrim.toml`, data in `data/skyrim/worlds/solstheim/`, `?world=`). The one door of Tamriel into Solstheim has a link in its card to where it brings the player. Apocrypha, Blackreach, Sovngarde, Forgotten Vale and Soul Cairn are not read, by decision.
 - [ ] When Skyrim gets mods, the map modules list the Worlds only: their Plugin Sets need rows of their own again under the World shown.
-- [ ] Solstheim has LAND in 34 383 Cells, almost all open sea (x -64..127, y -64..127): the render takes 7 minutes and the first view frames mostly water. Frame the World by its markers or by land above water level, and leave out Cells that are only sea.
+- [x] Solstheim has LAND in 34 383 Cells, almost all open sea and the far coasts of Skyrim and Vvardenfell seen from the island: only the Cells within the bounds of its navmeshes are drawn (x -2..27, y -2..28), less the land reaching their edge and the shallows along it (`navmesh_bounds` under `[[worlds]]`). 882 Cells, rendered in under a minute.
 - [ ] Skyrim mods: Legacy of Orsinium (three Worlds of its own), Beyond Skyrim: Bruma (the user will provide the archive; check whether its World lies on Tamriel's grid).
 - [ ] Skyrim transport: carriages, boats.

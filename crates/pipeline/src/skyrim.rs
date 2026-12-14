@@ -143,6 +143,30 @@ pub struct Land {
 }
 
 impl Land {
+    /// Leaves out the landscape and water of the Cells outside `bounds`: west, south, east, north;
+    /// and every land mass within them that reaches their edge, as a far coast does.
+    pub fn keep_within(&mut self, bounds: [i32; 4]) {
+        let within = |grid: &Grid| (bounds[0]..=bounds[2]).contains(&grid.0) && (bounds[1]..=bounds[3]).contains(&grid.1);
+        self.cells.retain(|grid, _| within(grid));
+        self.water.retain(|grid, _| within(grid));
+        let on_edge = |grid: &Grid| grid.0 == bounds[0] || grid.0 == bounds[2] || grid.1 == bounds[1] || grid.1 == bounds[3];
+        // The dry Cells that touch the edge, and every dry Cell joined to them, corners included.
+        let dry: HashSet<Grid> = self.dry_cells().into_iter().collect();
+        let mut far: HashSet<Grid> = dry.iter().copied().filter(on_edge).collect();
+        let mut queue: Vec<Grid> = far.iter().copied().collect();
+        while let Some((x, y)) = queue.pop() {
+            for next in (-1..=1).flat_map(|dx| (-1..=1).map(move |dy| (x + dx, y + dy))) {
+                if dry.contains(&next) && far.insert(next) {
+                    queue.push(next);
+                }
+            }
+        }
+        // The shallows along it go too: their sea floor would show the coast's outline.
+        let around = |&(x, y): &Grid| (-1..=1).any(|dx| (-1..=1).any(|dy| far.contains(&(x + dx, y + dy))));
+        self.cells.retain(|grid, _| !around(grid));
+        self.water.retain(|grid, _| !around(grid));
+    }
+
     /// The Cells with landscape.
     pub fn cells(&self) -> Vec<Grid> {
         let mut cells: Vec<Grid> = self.cells.keys().copied().collect();
@@ -237,6 +261,9 @@ pub struct Loaded {
     pub holds: Vec<Hold>,
     /// The areas of the World's regions by their editor IDs in lower case: polygons in Cells.
     pub areas: HashMap<String, Polygons>,
+    /// The bounds of the Cells of the World with a navmesh, where a player can walk: west,
+    /// south, east, north. None for a World without navmeshes.
+    pub navmesh_bounds: Option<[i32; 4]>,
 }
 
 /// The area of a region: polygons with their points in Cells.
@@ -390,6 +417,8 @@ struct Reader {
     locations: HashMap<GlobalId, GameLocation>,
     /// The areas of every region by its editor ID in lower case: its World and its polygons.
     areas: HashMap<String, (GlobalId, Polygons)>,
+    /// The Cells of the wanted World, not its Overlay Worlds, that have a navmesh.
+    navmeshes: HashSet<Grid>,
 }
 
 impl Reader {
@@ -411,12 +440,22 @@ impl Reader {
         // A localized plugin keeps the names it gives in strings files of its own.
         let strings = if localized { PluginStrings::load(&name, assets) } else { PluginStrings::default() };
         self.files.push(name);
-        let mut kinds: Vec<Tag> = vec![*b"WRLD", *b"CELL", *b"LTEX", *b"TXST", *b"KYWD", *b"LCTN", *b"REGN"];
+        let mut kinds: Vec<Tag> = vec![*b"WRLD", *b"CELL", *b"LTEX", *b"TXST", *b"KYWD", *b"LCTN", *b"REGN", *b"NAVM"];
         kinds.extend(PLACEABLE);
         for located in plugin.records_of(&kinds) {
             let located = located.map_err(|error| anyhow!("{}: {error}", path.display()))?;
             let record = &located.record;
             let Some(id) = self.global(header, own, record.id) else { continue };
+            if &record.kind == b"NAVM" {
+                // Only where a navmesh is matters, not its shape, so it is never unpacked.
+                let cell = located.cell.and_then(|cell| self.global(header, own, cell)).and_then(|cell| self.cells.get(&cell));
+                if let Some(&CellInfo { grid, overlay: false, .. }) = cell {
+                    if record.flags & DELETED == 0 {
+                        self.navmeshes.insert(grid);
+                    }
+                }
+                continue;
+            }
             let fields = record.fields().map_err(|error| anyhow!("{}: {error}", path.display()))?;
             // The World and the Cell the record is in, if they are wanted.
             let in_world = located.world.and_then(|world| self.global(header, own, world)).and_then(|world| self.worlds.get(&world).copied());
@@ -622,6 +661,8 @@ impl Reader {
         let main: HashSet<GlobalId> = self.worlds.iter().filter(|(_, &overlay)| !overlay).map(|(&id, _)| id).collect();
         let areas = self.areas.iter().filter(|(_, (world, _))| main.contains(world)).map(|(name, (_, polygons))| (name.clone(), polygons.clone())).collect();
         let markers = self.markers.iter().filter(|(id, _)| self.shown(**id)).map(|(_, marker)| marker.clone()).collect();
+        let navmeshes: Vec<Grid> = self.navmeshes.iter().copied().collect();
+        let navmesh_bounds = (!navmeshes.is_empty()).then(|| bounds_of(&navmeshes));
         let Reader { main_land, overlay_land, landscape_textures, texture_sets, models, references, water, world_water, .. } = self;
         // The colour texture of each landscape texture used, by its file.
         let mut names: Vec<String> = vec![DEFAULT_TEXTURE.to_string()];
@@ -687,7 +728,7 @@ impl Reader {
         // The order of a hash map changes from run to run; the tiles should not.
         placements.sort_by(|a, b| a.position.partial_cmp(&b.position).unwrap_or(std::cmp::Ordering::Equal).then_with(|| a.mesh.cmp(&b.mesh)));
 
-        Loaded { name, land: Land { cells, textures, water, world_water, missing_textures }, placements, markers, doors, holds, areas }
+        Loaded { name, land: Land { cells, textures, water, world_water, missing_textures }, placements, markers, doors, holds, areas, navmesh_bounds }
     }
 
     /// Whether a reference of the wanted Worlds is there when the game starts, as far as the
@@ -810,6 +851,8 @@ struct WorldPlan<'a> {
     /// The folder relative to the Game's, as the site finds it.
     root: String,
     main: bool,
+    /// Whether only the Cells within the bounds of its navmeshes are drawn.
+    navmesh_bounds: bool,
 }
 
 /// What building a World gives: its manifest, still to be written, and its name.
@@ -852,10 +895,10 @@ pub fn build(game: &str, out: &Path, sets: &SetsFile, paths: &LocalPaths, choice
         }
     };
 
-    let mut plans = vec![WorldPlan { id: main.to_ascii_lowercase(), editor_id: main, overlay: &sets.overlay, out: out.to_path_buf(), root: String::new(), main: true }];
+    let mut plans = vec![WorldPlan { id: main.to_ascii_lowercase(), editor_id: main, overlay: &sets.overlay, out: out.to_path_buf(), root: String::new(), main: true, navmesh_bounds: false }];
     for world in &sets.worlds {
         let root = format!("worlds/{}/", world.id);
-        plans.push(WorldPlan { id: world.id.clone(), editor_id: &world.world, overlay: &[], out: out.join(&root), root, main: false });
+        plans.push(WorldPlan { id: world.id.clone(), editor_id: &world.world, overlay: &[], out: out.join(&root), root, main: false, navmesh_bounds: world.navmesh_bounds });
     }
     for id in choice.worlds {
         if !plans.iter().any(|plan| &plan.id == id) {
@@ -932,8 +975,17 @@ fn build_world(
             plugins.push(find_file(dirs, plugin)?);
         }
         let loaded = load(&plugins, plan.editor_id, plan.overlay, assets, sets.cell_pixels)?;
-        let Loaded { name: world_name, mut land, placements, markers, doors, holds, areas } = loaded;
+        let Loaded { name: world_name, mut land, placements, markers, doors, holds, areas, navmesh_bounds } = loaded;
         name = world_name.or(name);
+        if plan.navmesh_bounds {
+            match navmesh_bounds {
+                Some(bounds) => {
+                    land.keep_within(bounds);
+                    println!("  within the navmeshes: x {}..{}, y {}..{}", bounds[0], bounds[2], bounds[1], bounds[3]);
+                }
+                None => println!("  no navmeshes: all landscape is drawn"),
+            }
+        }
         let defined = land.cells();
         if set.locked {
             always_shown.extend(&defined);

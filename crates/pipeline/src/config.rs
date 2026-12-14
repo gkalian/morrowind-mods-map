@@ -47,6 +47,10 @@ pub struct WorldConfig {
     pub id: String,
     /// Its editor ID in the plugins.
     pub world: String,
+    /// Whether only the Cells within the bounds of its navmeshes are drawn: the land beyond is
+    /// there to be seen from afar, such as the coasts of Skyrim and Vvardenfell from Solstheim.
+    #[serde(default)]
+    pub navmesh_bounds: bool,
 }
 
 /// How the Holds of a `tes5` Game are drawn: the `[holds]` table.

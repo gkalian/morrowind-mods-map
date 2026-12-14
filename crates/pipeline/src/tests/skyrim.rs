@@ -172,6 +172,31 @@ fn a_later_plugin_moves_deletes_and_adds_through_the_ids_of_its_masters() {
 }
 
 #[test]
+fn the_cells_with_a_navmesh_bound_where_a_player_walks_and_the_far_land_can_be_left_out() {
+    let dir = TempDir::new();
+    // Navmeshes in 0,0 and 4,4 under the sea, and one deleted at 6,6; the navmesh of the
+    // Overlay World does not count. Within them an island at 1,1 and a coast at 3,3 and 4,3
+    // reaching the edge, with the sea floor at 2,2 and 4,4 along it; land at 5,5 is beyond.
+    let navmesh = |id: u32, flags: u32| record(b"NAVM", flags, id, &[field(b"NVNM", &[1, 2, 3])]);
+    let tamriel = world(TAMRIEL, "Tamriel", Some(0.0), &[
+        cell(0x30, (0, 0), &[], &[land(0x31, -500.0, &[]), navmesh(0x32, 0)]),
+        cell(0x33, (1, 1), &[], &[land(0x34, 100.0, &[])]),
+        cell(0x35, (2, 2), &[], &[land(0x36, -500.0, &[])]),
+        cell(0x37, (3, 3), &[], &[land(0x38, 100.0, &[])]),
+        cell(0x39, (4, 3), &[], &[land(0x3a, 100.0, &[])]),
+        cell(0x3b, (4, 4), &[], &[land(0x3c, -500.0, &[]), navmesh(0x3d, 0)]),
+        cell(0x3e, (5, 5), &[], &[land(0x3f, 100.0, &[])]),
+        cell(0x40, (6, 6), &[], &[navmesh(0x41, DELETED)]),
+    ]);
+    let whiterun = world(WHITERUN, "WhiterunWorld", None, &[cell(0x50, (7, 7), &[], &[navmesh(0x51, 0)])]);
+    let path = save(&dir, "navmesh.esm", &[], &[group(*b"WRLD", 0, &[tamriel, whiterun])]);
+    let mut loaded = load_from(&dir, &[path]);
+    assert_eq!(loaded.navmesh_bounds, Some([0, 0, 4, 4]));
+    loaded.land.keep_within(loaded.navmesh_bounds.unwrap());
+    assert_eq!(loaded.land.cells(), vec![(0, 0), (1, 1)]);
+}
+
+#[test]
 fn a_world_no_plugin_defines_is_an_error() {
     let dir = TempDir::new();
     let assets = Assets::new(vec![dir.path().to_path_buf()]);
