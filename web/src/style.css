@@ -536,42 +536,19 @@ body,
 }
 
 .legend-modules > summary,
-.legend-display > summary,
-.legend-worlds > summary {
+.legend-display > summary {
   font-weight: 600;
 }
 
-/* World selector: one chip per World, the one shown filled. */
-.legend-worlds {
-  margin-bottom: 10px;
-  padding-bottom: 10px;
-  border-bottom: 1px solid var(--border);
-}
-
-.world-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 8px;
-}
-
-.world-list a {
-  padding: 4px 10px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  color: inherit;
-  text-decoration: none;
-}
-
-.world-list a:hover,
-.world-list a:focus-visible {
-  background: var(--hover);
-}
-
-.world-list a[aria-current='page'] {
-  border-color: var(--fg);
-  background: var(--fg);
-  color: var(--bg-solid);
+/* A World not shown: only its name, as it has no lists here. */
+.legend-world {
+  flex: 1;
+  min-width: 0;
+  /* Lines up with the names after the fold-out marker of the World shown. */
+  padding-left: 15px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .legend-modules[open] > summary {

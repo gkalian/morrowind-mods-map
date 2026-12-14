@@ -1,9 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { setLang } from './i18n'
 import { createLegend, type Shown } from './legend'
 import { location, pluginSet } from './test-helpers'
 import type { TransportData } from './transport-data'
 
-afterEach(() => document.body.replaceChildren())
+afterEach(() => {
+  document.body.replaceChildren()
+  setLang('en')
+})
 
 const morrowind = pluginSet('morrowind', { name: 'Morrowind', locked: true })
 const tr = pluginSet('tr', { name: 'Tamriel Rebuilt', version: '26.09.27' })
@@ -113,5 +117,29 @@ describe('the legend', () => {
     expect([element.querySelector('.transport-options') !== null, element.querySelector('.intervention-options') === intervention]).toEqual([true, true])
     expect(element.querySelector('.transport-notice')!.textContent).toBe('Transport data could not be loaded. Retry')
     expect(open().element.querySelector('.transport-options, .transport-notice')).toBeNull()
+  })
+})
+
+describe('the legend of a Game of many Worlds', () => {
+  const worlds = [
+    { id: 'tamriel', name: 'Skyrim', ru: 'Скайрим', root: '' },
+    { id: 'solstheim', name: 'Solstheim', ru: 'Солстейм', root: 'worlds/solstheim/' },
+  ]
+
+  it('lists the Worlds as modules, the one shown ticked with its Locations, and ticking another opens it', () => {
+    setLang('ru')
+    const shown: Shown = { sets: new Set(['morrowind']), kinds: { settlement: true, landmark: true, entrance: true, region: true }, regionColours: false, cellGrid: false, transport: new Set() }
+    const open = vi.fn()
+    const { element } = createLegend([morrowind], places, shown, vi.fn(), vi.fn(), null, false, undefined, undefined, { worlds, current: 'solstheim', open })
+    const rows = [...element.querySelectorAll<HTMLElement>('.legend-modules .legend-set')]
+    const boxes = rows.map((row) => row.querySelector<HTMLInputElement>('input')!)
+    expect(rows.map((row) => row.querySelector('summary, .legend-world')!.textContent)).toEqual(['Скайрим', 'Солстейм'])
+    expect(boxes.map((box) => [box.checked, box.disabled])).toEqual([[false, false], [true, true]])
+    // The Plugin Sets are not listed besides; the Locations of all of them are the World's.
+    const lists = (row: HTMLElement) => [...row.querySelectorAll('details details > summary')].map((summary) => summary.textContent)
+    expect(lists(rows[0])).toEqual([])
+    expect(lists(rows[1])).toEqual(['Поселения (3)', 'Входы в помещения (1)'])
+    change(boxes[0])
+    expect(open).toHaveBeenCalledWith('tamriel')
   })
 })

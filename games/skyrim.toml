@@ -54,31 +54,12 @@ WinterholdHoldLocation = [123, 108, 168]
 
 # The other Worlds the Map can switch to, in the order of the legend: the id each has on the site
 # and in its data folder `worlds/<id>/`, and its editor ID. Each is drawn on its own, like the
-# main World; the plugins name them, so their names need no line here. The dungeons that are
-# Worlds of their own (Deepfolk Crossing, Blackreach's lifts and the like) are left out.
+# main World; the plugins name them, so their names need no line here. Only Worlds a player
+# travels across are listed: Apocrypha, Blackreach, Sovngarde, the Forgotten Vale, the Soul
+# Cairn and the dungeons that are Worlds of their own are left out.
 [[worlds]]
 id = "solstheim"
 world = "DLC2SolstheimWorld"
-
-[[worlds]]
-id = "apocrypha"
-world = "DLC2ApocryphaWorld"
-
-[[worlds]]
-id = "blackreach"
-world = "Blackreach"
-
-[[worlds]]
-id = "sovngarde"
-world = "Sovngarde"
-
-[[worlds]]
-id = "forgottenvale"
-world = "DLC01FalmerValley"
-
-[[worlds]]
-id = "soulcairn"
-world = "DLC01SoulCairn"
 
 # The game as Skyrim Special Edition ships it; the DLC files are in the same archives.
 [[set]]

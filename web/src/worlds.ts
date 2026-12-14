@@ -1,6 +1,6 @@
 import type { GameId } from './game'
-import { lang, t } from './i18n'
-import type { Manifest, World } from './manifest'
+import { lang } from './i18n'
+import type { World } from './manifest'
 
 /** The name of a World in the current language. */
 export function worldName(world: World): string {
@@ -23,30 +23,4 @@ export function worldAddress(game: GameId, world: string, view?: View): string {
     params.set('z', view.z.toString())
   }
   return `?${params}`
-}
-
-/**
- * The World selector of the legend: a link to each World of the Game, the one shown marked.
- * None for a Game of one World.
- */
-export function createWorldSelector(manifest: Manifest, game: GameId): HTMLElement | null {
-  const worlds = manifest.worlds ?? []
-  if (worlds.length < 2) return null
-  const details = document.createElement('details')
-  details.className = 'legend-worlds'
-  details.open = true
-  const summary = document.createElement('summary')
-  summary.textContent = t('legendWorlds')
-  const list = document.createElement('nav')
-  list.className = 'world-list'
-  list.setAttribute('aria-label', t('legendWorlds'))
-  for (const world of worlds) {
-    const link = document.createElement('a')
-    link.href = worldAddress(game, world.id)
-    link.textContent = worldName(world)
-    if (world.id === manifest.world) link.setAttribute('aria-current', 'page')
-    list.append(link)
-  }
-  details.append(summary, list)
-  return details
 }

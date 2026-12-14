@@ -1,9 +1,10 @@
 import { t } from './i18n'
 import { kindPlural, type Kind, type Location } from './locations'
-import type { PluginSet } from './manifest'
+import type { PluginSet, World } from './manifest'
 import { switchSet } from './sets'
 import { createTransportControls } from './transport'
 import type { TransportData, TransportMode } from './transport-data'
+import { worldName } from './worlds'
 
 /** What the viewer has switched on. */
 export interface Shown {
@@ -59,7 +60,65 @@ function locationList(title: string, locations: Location[], onPick: (location: L
   return details
 }
 
-/** The legend: Plugin Sets with their Locations, and what is drawn on the Map. */
+/** The Worlds of a Game of many: one is shown at a time, and `open` changes to another. */
+export interface WorldChoice {
+  worlds: World[]
+  current: string
+  open: (id: string) => void
+}
+
+/** The name of a module in the legend, with its version, folding out the lists of `own`. */
+function moduleDetails(name: string, version: string | undefined, own: Location[], onPick: (location: Location) => void): HTMLDetailsElement {
+  const details = document.createElement('details')
+  const summary = document.createElement('summary')
+  summary.textContent = name
+  summary.title = version ? `${name} ${version}` : name
+  if (version) {
+    const small = document.createElement('small')
+    small.textContent = version
+    summary.append(' ', small)
+  }
+  details.append(summary)
+  for (const kind of LIST_ORDER) {
+    const ofKind = own.filter((location) => location.kind === kind).sort((a, b) => a.name.localeCompare(b.name))
+    if (ofKind.length > 0) details.append(locationList(kindPlural(kind), ofKind, onPick))
+  }
+  return details
+}
+
+/**
+ * The rows of the Worlds: the one shown is ticked and lists the Locations of every Plugin Set;
+ * ticking another opens it instead.
+ */
+function worldRows(choice: WorldChoice, locations: Location[], onPick: (location: Location) => void): HTMLElement[] {
+  return choice.worlds.map((world) => {
+    const block = document.createElement('div')
+    block.className = 'legend-set'
+    const name = worldName(world)
+    const shown = world.id === choice.current
+    const toggle = document.createElement('input')
+    toggle.type = 'checkbox'
+    toggle.checked = shown
+    toggle.disabled = shown
+    toggle.title = t(shown ? 'worldShown' : 'showWorld', { world: name })
+    toggle.setAttribute('aria-label', toggle.title)
+    toggle.addEventListener('change', () => choice.open(world.id))
+    if (shown) {
+      block.append(toggle, moduleDetails(name, undefined, locations, onPick))
+    } else {
+      const label = document.createElement('span')
+      label.className = 'legend-world'
+      label.textContent = name
+      block.append(toggle, label)
+    }
+    return block
+  })
+}
+
+/**
+ * The legend: Plugin Sets with their Locations, and what is drawn on the Map. A Game of many
+ * Worlds lists its Worlds there instead.
+ */
 export function createLegend(
   sets: PluginSet[],
   locations: Location[],
@@ -70,11 +129,10 @@ export function createLegend(
   transportFailed: boolean,
   routePlanner?: HTMLElement,
   intervention?: HTMLElement,
-  worlds?: HTMLElement | null,
+  worlds?: WorldChoice,
 ): Legend {
   const element = document.createElement('div')
   element.className = 'legend'
-  if (worlds) element.append(worlds)
   const syncs: (() => void)[] = []
   const modules = document.createElement('details')
   modules.className = 'legend-modules'
@@ -83,7 +141,8 @@ export function createLegend(
   modulesSummary.textContent = t('legendModules')
   modules.append(modulesSummary)
 
-  for (const set of sets) {
+  if (worlds && worlds.worlds.length > 1) modules.append(...worldRows(worlds, locations, onPick))
+  for (const set of worlds && worlds.worlds.length > 1 ? [] : sets) {
     const block = document.createElement('div')
     block.className = 'legend-set'
 
@@ -104,24 +163,8 @@ export function createLegend(
     })
     syncs.push(syncToggle)
 
-    const details = document.createElement('details')
-    const summary = document.createElement('summary')
-    summary.textContent = set.name
-    summary.title = set.version ? `${set.name} ${set.version}` : set.name
-    if (set.version) {
-      const version = document.createElement('small')
-      version.textContent = set.version
-      summary.append(' ', version)
-    }
-    details.append(summary)
-
     const own = locations.filter((location) => location.set === set)
-    for (const kind of LIST_ORDER) {
-      const ofKind = own.filter((location) => location.kind === kind).sort((a, b) => a.name.localeCompare(b.name))
-      if (ofKind.length > 0) details.append(locationList(kindPlural(kind), ofKind, onPick))
-    }
-
-    block.append(toggle, details)
+    block.append(toggle, moduleDetails(set.name, set.version, own, onPick))
     modules.append(block)
   }
   element.append(modules)

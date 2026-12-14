@@ -17,7 +17,7 @@ import { hiddenTwin, initialSets, switchSet } from './sets'
 import { updateUrl } from './url'
 import { createRoutePlanner, type RoutePlanner } from './route-planner'
 import { createTransportLayer, TRANSPORT_MODES } from './transport'
-import { createWorldSelector, worldAddress, worldName } from './worlds'
+import { worldAddress, worldName } from './worlds'
 import { loadTransport, type TransportMode } from './transport-data'
 
 /** How far past the deepest rendered zoom the Map may be magnified. */
@@ -410,7 +410,9 @@ async function start(): Promise<void> {
       transportFailed,
       routePlanner?.element,
       intervention?.element,
-      createWorldSelector(manifest, game),
+      manifest.worlds && manifest.world
+        ? { worlds: manifest.worlds, current: manifest.world, open: (id: string) => location.assign(worldAddress(game, id)) }
+        : undefined,
     )
   }
   let legend = makeLegend()

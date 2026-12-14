@@ -20,7 +20,7 @@
 - [x] Enable parents are followed along the whole chain (XESP of every reference, interiors included).
 - [x] An Interior Entrance within one Cell of a map marker with the same name (Pelagia Farm) is left out.
 - [ ] Skyrim Locations that a later Plugin Set removes (`renamed`, `cleared`) are not worked out yet: only the Base Set exists.
-- [x] Solstheim and the Dawnguard Worlds have markers too: drawn on their own Maps through the World selector.
+- [x] Solstheim has markers too: drawn on its own Map.
 - [x] Holds as Regions with approximate tint (each inland Cell goes to the Hold of the nearest Cell with a location, or location centre, whose chain reaches a Hold); the name stands at the capital marker (`capitals` in `skyrim.toml`); the legend says the borders are approximate.
 - [x] Hold tint: lakes closed in by land are tinted too (only the sea reaching the World's edge is not); a piece of a Hold cut off from its largest part and touching other Holds goes to the Hold it touches most (Purewater Run's Cell names a Reach location amid Falkreath).
 - [x] The Hold tint stops at the area of the region `BorderRegionSkyrim` (`[holds] border` in `skyrim.toml`): Cyrodiil, Morrowind and High Rock are not tinted.
@@ -30,9 +30,8 @@
 
 ## Later
 
-- [x] World selector in the legend: Solstheim (DLC2SolstheimWorld), Apocrypha, Blackreach, Sovngarde, Forgotten Vale, Soul Cairn (`[[worlds]]` in `skyrim.toml`, data in `data/skyrim/worlds/<id>/`, `?world=`); no dungeon Worlds. An Interior Entrance into one of them has a link in its card to where its door brings the player.
-- [ ] Doors into the other Worlds stand mostly in interiors (Blackreach from Alftand, Mzinchaleft, Raldbthar; Sovngarde from Skuldafn): only 4 exterior doors of Tamriel lead into them. Linking those interiors would need the interior's own Entrance, followed back to the exterior.
-- [ ] Blackreach (and other cave Worlds) is drawn from above, so the cave's ceiling models hide its floor: leave out the roof models (by bounds above the land, or by a list in `skyrim.toml`).
+- [x] Solstheim (DLC2SolstheimWorld) in the legend's map modules, one World shown at a time (`[[worlds]]` in `skyrim.toml`, data in `data/skyrim/worlds/solstheim/`, `?world=`). The one door of Tamriel into Solstheim has a link in its card to where it brings the player. Apocrypha, Blackreach, Sovngarde, Forgotten Vale and Soul Cairn are not read, by decision.
+- [ ] When Skyrim gets mods, the map modules list the Worlds only: their Plugin Sets need rows of their own again under the World shown.
 - [ ] Solstheim has LAND in 34 383 Cells, almost all open sea (x -64..127, y -64..127): the render takes 7 minutes and the first view frames mostly water. Frame the World by its markers or by land above water level, and leave out Cells that are only sea.
 - [ ] Skyrim mods: Legacy of Orsinium (three Worlds of its own), Beyond Skyrim: Bruma (the user will provide the archive; check whether its World lies on Tamriel's grid).
 - [ ] Skyrim transport: carriages, boats.
